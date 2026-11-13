@@ -5,37 +5,57 @@ namespace CotacoesAriba
     /// <summary>
     /// Log único do sistema: uma linha por evento central do fluxo, no console e no arquivo.
     /// É a única saída que o programa gera além da planilha de controle e dos documentos baixados.
+    /// O arquivo é rotacionado por tamanho (Log:TamanhoMaximoMb / Log:ArquivosMantidos).
+    /// Nunca registre senhas nem o conteúdo do contas.json aqui.
     /// </summary>
     public static class Log
     {
-        private const string PastaRede = @"<caminho interno>";
-        private const string NomeArquivo = "aribasourcing.txt";
-
         private static readonly object _trava = new();
         private static string _arquivo;
+        private static long _tamanho;
+        private static long _tamanhoMaximo = 10L * 1024 * 1024;
+        private static int _arquivosMantidos = 5;
+
+        public static string Arquivo { get { lock (_trava) return _arquivo; } }
 
         public static void Iniciar()
         {
+            var config = Configuracao.Atual.Log;
+            Iniciar(new[] { config.Pasta, Path.Combine(AppContext.BaseDirectory, "Logs") },
+                    config.Arquivo, config.TamanhoMaximoMb * 1024L * 1024L, config.ArquivosMantidos);
+        }
+
+        /// <summary>Usa a primeira pasta em que conseguir gravar (a da rede pode estar fora do ar).</summary>
+        public static void Iniciar(IEnumerable<string> pastas, string nomeArquivo, long tamanhoMaximoBytes, int arquivosMantidos)
+        {
             try { Console.OutputEncoding = Encoding.UTF8; } catch { }
 
-            // Se a pasta da rede estiver fora do ar, o log continua em uma pasta local
-            foreach (var pasta in new[] { PastaRede, Path.Combine(AppContext.BaseDirectory, "Logs") })
+            lock (_trava)
             {
-                try
+                _tamanhoMaximo = Math.Max(1024, tamanhoMaximoBytes);
+                _arquivosMantidos = Math.Max(1, arquivosMantidos);
+                _arquivo = null;
+
+                foreach (var pasta in pastas.Where(p => !string.IsNullOrWhiteSpace(p)))
                 {
-                    Directory.CreateDirectory(pasta);
-                    _arquivo = Path.Combine(pasta, NomeArquivo);
-                    File.AppendAllText(_arquivo, "", Encoding.UTF8);
-                    break;
-                }
-                catch
-                {
-                    _arquivo = null;
+                    try
+                    {
+                        Directory.CreateDirectory(pasta);
+                        string arquivo = Path.Combine(pasta, nomeArquivo);
+                        File.AppendAllText(arquivo, "", Encoding.UTF8);
+                        _arquivo = arquivo;
+                        _tamanho = new FileInfo(arquivo).Length;
+                        break;
+                    }
+                    catch
+                    {
+                        // tenta a próxima pasta
+                    }
                 }
             }
 
             Info("==== Sistema iniciado ====");
-            if (_arquivo == null) Aviso("Não foi possível gravar o arquivo de log; registrando só no console");
+            if (Arquivo == null) Aviso("Não foi possível gravar o arquivo de log; registrando só no console");
         }
 
         public static void Info(string mensagem) => Escrever("INFO ", mensagem);
@@ -51,13 +71,40 @@ namespace CotacoesAriba
 
         private static void Escrever(string nivel, string mensagem)
         {
-            string linha = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {nivel} {mensagem}";
+            string linha = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {nivel} {mensagem}" + Environment.NewLine;
             lock (_trava)
             {
-                Console.WriteLine(linha);
+                Console.Write(linha);
                 if (_arquivo == null) return;
-                try { File.AppendAllText(_arquivo, linha + Environment.NewLine, Encoding.UTF8); }
+                try
+                {
+                    if (_tamanho >= _tamanhoMaximo) Rotacionar();
+                    File.AppendAllText(_arquivo, linha, Encoding.UTF8);
+                    _tamanho += Encoding.UTF8.GetByteCount(linha);
+                }
                 catch { /* a rede pode oscilar; o log nunca derruba o processamento */ }
+            }
+        }
+
+        /// <summary>arquivo.txt vira arquivo.1.txt, o .1 vira .2 e assim por diante; o mais antigo é apagado.</summary>
+        private static void Rotacionar()
+        {
+            string Numerado(int n) => Path.Combine(
+                Path.GetDirectoryName(_arquivo) ?? "",
+                $"{Path.GetFileNameWithoutExtension(_arquivo)}.{n}{Path.GetExtension(_arquivo)}");
+
+            try
+            {
+                File.Delete(Numerado(_arquivosMantidos));
+                for (int n = _arquivosMantidos - 1; n >= 1; n--)
+                    if (File.Exists(Numerado(n))) File.Move(Numerado(n), Numerado(n + 1), overwrite: true);
+                File.Move(_arquivo, Numerado(1), overwrite: true);
+                _tamanho = 0;
+            }
+            catch
+            {
+                // Arquivo aberto por outro programa: segue gravando nele e tenta de novo depois de mais 1 MB
+                _tamanho = Math.Max(0, _tamanhoMaximo - 1024 * 1024);
             }
         }
     }

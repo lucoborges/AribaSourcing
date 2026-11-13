@@ -2,8 +2,19 @@ bin/
 obj/
 .vs/
 *.user
+publish/
+TestResults/
 
-# Credenciais locais (nunca versionar)
+# Credenciais e configuração locais (nunca versionar)
 contas.json
+contas.json.tmp
+appsettings.local.json
 *.secrets.json
 .env
+
+# Saídas do programa
+estado.json
+Logs/
+logs-local/
+Cotacoes_Ariba/
+Relatorio_Prioridade_*.txt

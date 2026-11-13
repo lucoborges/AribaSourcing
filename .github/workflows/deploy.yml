@@ -1,0 +1,52 @@
+name: Deploy AribaSourcing
+
+# Só roda em push na master ou manualmente: nunca em pull request, porque o runner
+# é o próprio servidor de produção.
+on:
+  push:
+    branches: [master]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-producao
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Runner próprio deste repositório no servidor2 (etiqueta "ariba")
+    runs-on: [self-hosted, ariba]
+    timeout-minutes: 20
+    env:
+      RAIZ: C:\Apps\AribaSourcing
+    steps:
+      # Sem actions/checkout: as actions em Node não rodam no Windows Server 2012 R2
+      - name: Baixar o commit
+        shell: powershell
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fonte = Join-Path $env:RAIZ 'fonte'
+          $url = "https://github.com/$env:GITHUB_REPOSITORY.git"
+          $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:TOKEN"))
+          if (-not (Test-Path (Join-Path $fonte '.git'))) {
+            New-Item -ItemType Directory -Force $fonte | Out-Null
+            git init -q $fonte
+            if ($LASTEXITCODE) { throw 'git init falhou' }
+          }
+          git -C $fonte -c "http.extraheader=AUTHORIZATION: basic $basic" fetch -q --force $url $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'git fetch falhou' }
+          git -C $fonte checkout -q --force FETCH_HEAD
+          if ($LASTEXITCODE) { throw 'git checkout falhou' }
+          git -C $fonte clean -qfdx
+          git -C $fonte log -1 --oneline
+
+      - name: Compilar, testar, trocar e verificar (desfaz se falhar)
+        shell: powershell
+        run: |
+          & (Join-Path $env:RAIZ 'fonte\deploy\deploy.ps1') -Raiz $env:RAIZ -Commit $env:GITHUB_SHA
+          exit $LASTEXITCODE

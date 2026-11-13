@@ -3,13 +3,17 @@ using OfficeOpenXml;
 
 class Program
 {
-    private static readonly TimeSpan IntervaloEntreCiclos = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan EsperaAposErro = TimeSpan.FromSeconds(30);
-
-    static async Task Main()
+    static async Task<int> Main()
     {
         Log.Iniciar();
         ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
+
+        var config = Configuracao.Atual;
+        TimeSpan IntervaloEntreCiclos = TimeSpan.FromMinutes(config.Ciclo.IntervaloMinutos);
+        TimeSpan EsperaAposErro = TimeSpan.FromSeconds(config.Ciclo.EsperaAposErroSegundos);
+        Log.Info($"Versão {Configuracao.Versao} | ambiente {config.Ambiente}");
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            Log.Erro("Erro não tratado; o programa será encerrado", e.ExceptionObject as Exception);
 
         var controle = new ControleExecucao();
         var api = new ApiControle(controle);
@@ -20,10 +24,37 @@ class Program
         catch (Exception ex)
         {
             Log.Erro($"Não foi possível abrir a API de controle em {api.Url}", ex);
-            return;
+            return 1; // código de erro: a tarefa agendada tenta de novo
         }
 
-        Log.Info($"Aguardando comando de início do gateway em {api.Url}api/ariba/iniciar");
+        Log.Info($"API de controle em {api.Url}api/ariba/iniciar" +
+                 (api.ExigeChave ? " (com chave de API)" : " (sem chave de API configurada)"));
+
+        // Depois de um reinício (boot do servidor ou deploy), retoma a última prioridade recebida
+        // em vez de ficar parado esperando um novo comando.
+        string arquivoEstado = Path.Combine(AppContext.BaseDirectory, "estado.json");
+        if (config.Ciclo.RetomarUltimaPrioridade)
+        {
+            try
+            {
+                if (File.Exists(arquivoEstado))
+                {
+                    var salvo = System.Text.Json.JsonSerializer.Deserialize<List<string>>(File.ReadAllText(arquivoEstado));
+                    var validas = salvo?.Where(ControleExecucao.Empresas.Contains).Distinct().ToList();
+                    if (validas?.Count > 0)
+                    {
+                        controle.DefinirPrioridade(validas, null);
+                        Log.Info($"Retomando a última prioridade recebida: {string.Join(" > ", validas)}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Aviso($"Não foi possível ler {arquivoEstado}: {ex.Message}");
+            }
+        }
+        if (controle.Prioridade == null) Log.Info("Aguardando comando de início do gateway");
+        List<string> ultimaSalva = controle.Prioridade;
 
         while (true)
         {
@@ -33,6 +64,19 @@ class Program
             {
                 await controle.NovoComando;
                 continue;
+            }
+
+            if (ultimaSalva == null || !ultimaSalva.SequenceEqual(prioridade))
+            {
+                try
+                {
+                    File.WriteAllText(arquivoEstado, System.Text.Json.JsonSerializer.Serialize(prioridade));
+                    ultimaSalva = prioridade;
+                }
+                catch (Exception ex)
+                {
+                    Log.Aviso($"Não foi possível gravar {arquivoEstado}: {ex.Message}");
+                }
             }
 
             controle.Ciclo++;

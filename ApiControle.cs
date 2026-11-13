@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -112,11 +113,13 @@ namespace CotacoesAriba
     /// API HTTP que o gateway chama para iniciar o processamento e escolher a prioridade das empresas.
     ///   POST /api/ariba/iniciar  { "codigoTarefa": "...", "dados": { "prioridade": ["UNIÃO", "ALIANÇA"] } }
     ///   GET  /api/ariba/status
-    /// Endereço padrão http://localhost:6005/ (variável de ambiente ARIBA_API_URL para trocar).
+    ///   GET  /health               (sem autenticação; usada pelo deploy e por monitoramento)
+    /// Endereço em Api:Url do appsettings.json. Com Api:Chave preenchida, as rotas /api/ariba/*
+    /// exigem o cabeçalho X-Api-Key com o mesmo valor.
     /// </summary>
     public class ApiControle
     {
-        public const string UrlPadrao = "http://localhost:6005/";
+        public const string CabecalhoChave = "X-Api-Key";
 
         private static readonly JsonSerializerOptions OpcoesJson = new()
         {
@@ -126,14 +129,18 @@ namespace CotacoesAriba
 
         private readonly HttpListener _listener = new();
         private readonly ControleExecucao _controle;
+        private readonly byte[] _chave;
+        private readonly DateTime _iniciadoEm = DateTime.Now;
 
         public string Url { get; }
 
-        public ApiControle(ControleExecucao controle)
+        public bool ExigeChave => _chave.Length > 0;
+
+        public ApiControle(ControleExecucao controle, string url = null, string chave = null)
         {
             _controle = controle;
-            string url = Environment.GetEnvironmentVariable("ARIBA_API_URL");
-            Url = string.IsNullOrWhiteSpace(url) ? UrlPadrao : url.TrimEnd('/') + "/";
+            Url = (url ?? Configuracao.Atual.Api.Url).TrimEnd('/') + "/";
+            _chave = Encoding.UTF8.GetBytes(chave ?? Configuracao.Atual.Api.Chave ?? "");
         }
 
         public void Iniciar()
@@ -143,13 +150,29 @@ namespace CotacoesAriba
             _ = Task.Run(AtenderRequisicoesAsync);
         }
 
+        public void Parar()
+        {
+            try { _listener.Stop(); } catch { }
+        }
+
+        private bool ChaveValida(HttpListenerRequest requisicao)
+        {
+            if (!ExigeChave) return true;
+            byte[] recebida = Encoding.UTF8.GetBytes(requisicao.Headers[CabecalhoChave] ?? "");
+            return CryptographicOperations.FixedTimeEquals(recebida, _chave);
+        }
+
         private async Task AtenderRequisicoesAsync()
         {
             while (_listener.IsListening)
             {
                 HttpListenerContext contexto;
                 try { contexto = await _listener.GetContextAsync(); }
-                catch { break; } // listener encerrado
+                catch (Exception ex)
+                {
+                    if (_listener.IsListening) Log.Erro("A API de controle parou de atender", ex);
+                    break; // listener encerrado
+                }
 
                 _ = Task.Run(() => AtenderAsync(contexto));
             }
@@ -162,7 +185,14 @@ namespace CotacoesAriba
                 string caminho = contexto.Request.Url?.AbsolutePath.TrimEnd('/').ToLowerInvariant() ?? "";
                 string metodo = contexto.Request.HttpMethod;
 
-                if (metodo == "POST" && caminho == "/api/ariba/iniciar")
+                if (metodo == "GET" && (caminho == "/health" || caminho == "/api/ariba/health"))
+                    await ResponderAsync(contexto, 200, Saude());
+                else if (caminho.StartsWith("/api/ariba") && !ChaveValida(contexto.Request))
+                {
+                    Log.Aviso($"Requisição recusada pela API (chave ausente ou inválida): {metodo} {caminho}");
+                    await ResponderAsync(contexto, 401, new { sucesso = false, mensagem = $"Cabeçalho {CabecalhoChave} ausente ou inválido" });
+                }
+                else if (metodo == "POST" && caminho == "/api/ariba/iniciar")
                     await IniciarProcessamentoAsync(contexto);
                 else if (metodo == "GET" && caminho == "/api/ariba/status")
                     await ResponderAsync(contexto, 200, Status());
@@ -227,6 +257,19 @@ namespace CotacoesAriba
                     : $"Processamento iniciado com prioridade {ordem}"
             });
         }
+
+        /// <summary>Só dados operacionais: nada de contas, caminhos ou prioridade.</summary>
+        private object Saude() => new
+        {
+            status = "ok",
+            servico = "AribaSourcing",
+            versao = Configuracao.Versao,
+            ambiente = Configuracao.Atual.Ambiente,
+            iniciadoEm = _iniciadoEm,
+            estado = _controle.Estado,
+            ciclo = _controle.Ciclo,
+            ultimoCicloEm = _controle.UltimoCicloEm
+        };
 
         private object Status() => new
         {

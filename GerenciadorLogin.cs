@@ -9,10 +9,10 @@ namespace CotacoesAriba
 {
     public class GerenciadorLogin
     {
-        public const string UrlAriba = "<endereço do portal Ariba>";
+        public static string UrlAriba => Configuracao.Atual.Ariba.Url;
 
-        private const string PlanilhaControle = @"<caminho interno>";
-        private const string PastaDocumentos = @"<caminho interno>";
+        private static string PlanilhaControle => Configuracao.Atual.Caminhos.PlanilhaControle;
+        private static string PastaDocumentos => Configuracao.Atual.Caminhos.PastaDocumentos;
 
         private static readonly string[] SeletoresEmail =
         {
@@ -184,7 +184,10 @@ namespace CotacoesAriba
                 conta[campoSenha] = novaSenha;
 
                 var opcoes = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-                File.WriteAllText(_caminhoContas, raiz.ToJsonString(opcoes), new UTF8Encoding(false));
+                // Grava em um temporário e troca: uma queda no meio não deixa o contas.json truncado
+                string temporario = _caminhoContas + ".tmp";
+                File.WriteAllText(temporario, raiz.ToJsonString(opcoes), new UTF8Encoding(false));
+                File.Move(temporario, _caminhoContas, overwrite: true);
             }
             catch (Exception ex)
             {
@@ -267,7 +270,7 @@ namespace CotacoesAriba
                     _playwright = await Playwright.CreateAsync();
                     // No servidor só funciona com o Chrome instalado; onde ele não existe neste caminho
                     // (máquina local), usa o Chromium do próprio Playwright
-                    const string caminhoChrome = @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe";
+                    string caminhoChrome = Configuracao.Atual.Caminhos.Chrome;
                     _browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
                     {
                         ExecutablePath = File.Exists(caminhoChrome) ? caminhoChrome : null,

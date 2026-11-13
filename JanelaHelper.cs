@@ -78,7 +78,7 @@ namespace CotacoesAriba
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Nao foi possivel mover a janela: {ex.Message.Split('\n')[0]}");
+                Log.Aviso($"Não foi possível mover a janela do navegador: {ex.Message.Split('\n')[0].Trim()}");
             }
         }
     }

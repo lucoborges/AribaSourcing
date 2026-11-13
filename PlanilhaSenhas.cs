@@ -9,7 +9,7 @@ namespace CotacoesAriba
     /// </summary>
     public static class PlanilhaSenhas
     {
-        private const string CaminhoBase = @"<caminho interno>";
+        private static string CaminhoBase => Configuracao.Atual.Caminhos.PlanilhaSenhas;
 
         /// <summary>
         /// Senhas cadastradas para o login nas linhas do Ariba (AEGEA / ESTÁCIO), diferentes da senha atual.
