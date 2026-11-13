@@ -38,7 +38,9 @@ jobs:
             git init -q $fonte
             if ($LASTEXITCODE) { throw 'git init falhou' }
           }
-          git -C $fonte -c "http.extraheader=AUTHORIZATION: basic $basic" fetch -q --force $url $env:GITHUB_SHA
+          # Sem gerenciador de credenciais: no servidor ele abre uma janela e o job ficaria preso
+          $env:GIT_TERMINAL_PROMPT = '0'
+          git -C $fonte -c credential.helper= -c "http.extraheader=AUTHORIZATION: basic $basic" fetch -q --force $url $env:GITHUB_SHA
           if ($LASTEXITCODE) { throw 'git fetch falhou' }
           git -C $fonte checkout -q --force FETCH_HEAD
           if ($LASTEXITCODE) { throw 'git checkout falhou' }
