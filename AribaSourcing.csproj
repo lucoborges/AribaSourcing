@@ -15,4 +15,11 @@
 	<PackageReference Include="System.Windows.Extensions" Version="7.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Credenciais locais: copiadas para a saída quando existirem; não são versionadas -->
+    <None Update="contas.json" Condition="Exists('contas.json')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>

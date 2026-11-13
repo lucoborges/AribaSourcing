@@ -35,14 +35,68 @@ namespace CotacoesAriba
                 _empresaAtual = "AEGEA";
             }
         }
-        // Definição das contas
-        public readonly Dictionary<string, Conta> Contas = new()
+        // Contas do Ariba: carregadas de um arquivo local (contas.json), que NÃO vai para o repositório.
+        // Veja contas.example.json para o formato.
+        public readonly Dictionary<string, Conta> Contas = CarregarContas();
+
+        private static readonly Dictionary<string, string> CnpjPorConta = new()
         {
-            ["1"] = new Conta("ALIANÇA", "REMOVIDO", "REMOVIDO", "CNPJ_ALIANCA"),
-            ["2"] = new Conta("ALIANÇA", "REMOVIDO", "REMOVIDO", "CNPJ_ALIANCA"),
-            ["3"] = new Conta("VENTURA", "REMOVIDO", "REMOVIDO", "CNPJ_VENTURA"),
-            ["4"] = new Conta("UNIÃO", "REMOVIDO", "REMOVIDO", "CNPJ_UNIAO")
+            ["1"] = "CNPJ_ALIANCA",
+            ["2"] = "CNPJ_ALIANCA",
+            ["3"] = "CNPJ_VENTURA",
+            ["4"] = "CNPJ_UNIAO"
         };
+
+        private class ArquivoContas
+        {
+            public Dictionary<string, ContaArquivo> Contas { get; set; }
+        }
+
+        private class ContaArquivo
+        {
+            public string Nome { get; set; }
+            public string Email { get; set; }
+            public string Senha { get; set; }
+            public string Cnpj { get; set; }
+        }
+
+        private static Dictionary<string, Conta> CarregarContas()
+        {
+            // Ordem de busca: variável de ambiente ARIBA_CONTAS_ARQUIVO, pasta do executável, pasta atual
+            var candidatos = new[]
+            {
+                Environment.GetEnvironmentVariable("ARIBA_CONTAS_ARQUIVO"),
+                Path.Combine(AppContext.BaseDirectory, "contas.json"),
+                Path.Combine(Directory.GetCurrentDirectory(), "contas.json")
+            };
+
+            string caminho = candidatos.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c) && File.Exists(c));
+            if (caminho == null)
+            {
+                throw new FileNotFoundException(
+                    "Arquivo de contas não encontrado. Crie um contas.json (modelo: contas.example.json) " +
+                    "ao lado do executável ou aponte a variável de ambiente ARIBA_CONTAS_ARQUIVO para ele.");
+            }
+
+            var opcoes = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            var arquivo = JsonSerializer.Deserialize<ArquivoContas>(File.ReadAllText(caminho, Encoding.UTF8), opcoes);
+            if (arquivo?.Contas == null || arquivo.Contas.Count == 0)
+            {
+                throw new InvalidOperationException($"Nenhuma conta definida em {caminho}.");
+            }
+
+            var contas = new Dictionary<string, Conta>();
+            foreach (var (chave, c) in arquivo.Contas)
+            {
+                if (string.IsNullOrWhiteSpace(c?.Email) || string.IsNullOrWhiteSpace(c.Senha))
+                {
+                    throw new InvalidOperationException($"Conta \"{chave}\" em {caminho} está sem email ou senha.");
+                }
+                string cnpj = c.Cnpj ?? (CnpjPorConta.TryGetValue(chave, out var padrao) ? padrao : null);
+                contas[chave] = new Conta(c.Nome, c.Email, c.Senha, cnpj);
+            }
+            return contas;
+        }
 
         // Classe para representar um item da cotação
         public class ItemCotacao
@@ -122,18 +176,25 @@ namespace CotacoesAriba
                 // Verificar se já existe um contexto aberto
                 if (_browser == null)
                 {
-                    Console.WriteLine($"Iniciando navegador em modo headless...");
+                    Console.WriteLine(JanelaHelper.SegundoPlano
+                        ? "Iniciando navegador em segundo plano (janela fora da tela)..."
+                        : "Iniciando navegador com janela visivel...");
                     _playwright = await Playwright.CreateAsync();
+                    // No servidor só funciona com o Chrome instalado; onde ele não existe neste caminho
+                    // (máquina local), usa o Chromium do próprio Playwright
+                    const string caminhoChrome = @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe";
                     _browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
                     {
-                        ExecutablePath = @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-                        Headless = false
+                        ExecutablePath = File.Exists(caminhoChrome) ? caminhoChrome : null,
+                        // O Ariba não funciona em headless; a janela existe, mas fica fora da tela (ver JanelaHelper)
+                        Headless = false,
+                        Args = JanelaHelper.ArgumentosNavegador
                     });
                 }
 
                 // Criar nova página
                 var page = await _browser.NewPageAsync();
-                await page.SetViewportSizeAsync(1920, 1080);
+                await JanelaHelper.PrepararAsync(page);
 
                 // URL de login padrão do Ariba
                 string urlLogin = "<endereço do portal Ariba>";
