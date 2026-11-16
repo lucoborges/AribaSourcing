@@ -56,12 +56,27 @@ class Program
         if (controle.Prioridade == null) Log.Info("Aguardando comando de início do gateway");
         List<string> ultimaSalva = controle.Prioridade;
 
+        // O comando de parada fecha o navegador do ciclo em andamento, o que o interrompe na hora
+        ProcessadorAutomatico emExecucao = null;
+        controle.Parado += () =>
+        {
+            var atual = emExecucao;
+            if (atual != null) _ = Task.Run(async () => { try { await atual.Fechar(); } catch { } });
+        };
+
         while (true)
         {
             // A prioridade vem da API; um novo comando vale a partir do ciclo seguinte
             var prioridade = controle.LerPrioridade();
             if (prioridade == null)
             {
+                // Parado (ou ainda sem comando): não retoma sozinho no próximo reinício
+                controle.Estado = "AGUARDANDO_COMANDO";
+                if (ultimaSalva != null)
+                {
+                    try { File.Delete(arquivoEstado); } catch { }
+                    ultimaSalva = null;
+                }
                 await controle.NovoComando;
                 continue;
             }
@@ -88,6 +103,7 @@ class Program
             try
             {
                 processador = new ProcessadorAutomatico(prioridade);
+                emExecucao = processador;
                 var estatisticas = await processador.ExecutarProcessamentoCompletoAsync();
 
                 controle.UltimoCicloEm = DateTime.Now;
@@ -97,11 +113,15 @@ class Program
             }
             catch (Exception ex)
             {
-                Log.Erro($"Ciclo {controle.Ciclo} interrompido", ex);
+                if (controle.Prioridade == null)
+                    Log.Info($"Ciclo {controle.Ciclo} interrompido pelo comando de parada");
+                else
+                    Log.Erro($"Ciclo {controle.Ciclo} interrompido", ex);
                 espera = EsperaAposErro;
             }
             finally
             {
+                emExecucao = null;
                 if (processador != null)
                 {
                     try { await processador.Fechar(); } catch { }

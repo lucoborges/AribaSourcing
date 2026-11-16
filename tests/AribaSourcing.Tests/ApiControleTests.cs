@@ -117,6 +117,36 @@ public class RotasTests
     }
 
     [Fact]
+    public async Task Parar_tira_a_prioridade_avisa_o_laco_e_dispara_a_interrupcao()
+    {
+        using var api = new ApiDeTeste();
+        await api.PostAsync("/api/ariba/iniciar", "{\"prioridade\":\"2\"}");
+        api.Controle.LerPrioridade(); // o laço leu a prioridade e rearmou o sinal
+        Task sinal = api.Controle.NovoComando;
+        int interrupcoes = 0;
+        api.Controle.Parado += () => interrupcoes++;
+
+        var resposta = await api.PostAsync("/api/ariba/parar", "");
+
+        Assert.Equal(HttpStatusCode.OK, resposta.StatusCode);
+        Assert.Null(api.Controle.Prioridade);
+        Assert.True(sinal.IsCompleted);
+        Assert.Equal(1, interrupcoes);
+    }
+
+    [Fact]
+    public async Task Parar_exige_a_chave_quando_configurada()
+    {
+        using var api = new ApiDeTeste(chave: "segredo-de-teste");
+        await api.PostAsync("/api/ariba/iniciar", "{}", "segredo-de-teste");
+
+        var resposta = await api.PostAsync("/api/ariba/parar", "");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, resposta.StatusCode);
+        Assert.NotNull(api.Controle.Prioridade);
+    }
+
+    [Fact]
     public async Task Rota_desconhecida_devolve_404()
     {
         using var api = new ApiDeTeste();

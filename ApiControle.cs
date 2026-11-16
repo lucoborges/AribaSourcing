@@ -40,6 +40,21 @@ namespace CotacoesAriba
             }
         }
 
+        /// <summary>Disparado pelo comando de parada, para interromper o ciclo em andamento.</summary>
+        public event Action Parado;
+
+        /// <summary>Tira a prioridade: o laço volta a esperar um comando de início.</summary>
+        public void Parar()
+        {
+            lock (_trava)
+            {
+                _prioridade = null;
+                CodigoTarefa = null;
+                _sinal.TrySetResult();
+            }
+            Parado?.Invoke();
+        }
+
         /// <summary>Lê a prioridade para o próximo ciclo e rearma o sinal de novo comando.</summary>
         public List<string> LerPrioridade()
         {
@@ -112,8 +127,9 @@ namespace CotacoesAriba
     /// <summary>
     /// API HTTP que o gateway chama para iniciar o processamento e escolher a prioridade das empresas.
     ///   POST /api/ariba/iniciar  { "codigoTarefa": "...", "dados": { "prioridade": ["UNIÃO", "ALIANÇA"] } }
+    ///   POST /api/ariba/parar      (interrompe o ciclo e volta a esperar um comando de início)
     ///   GET  /api/ariba/status
-    ///   GET  /health               (sem autenticação; usada pelo deploy e por monitoramento)
+    ///   GET  /health              (sem autenticação; usada pelo deploy e por monitoramento)
     /// Endereço em Api:Url do appsettings.json. Com Api:Chave preenchida, as rotas /api/ariba/*
     /// exigem o cabeçalho X-Api-Key com o mesmo valor.
     /// </summary>
@@ -194,6 +210,17 @@ namespace CotacoesAriba
                 }
                 else if (metodo == "POST" && caminho == "/api/ariba/iniciar")
                     await IniciarProcessamentoAsync(contexto);
+                else if (metodo == "POST" && caminho == "/api/ariba/parar")
+                {
+                    bool estavaRodando = _controle.Prioridade != null;
+                    _controle.Parar();
+                    Log.Info("Comando de parada recebido pela API");
+                    await ResponderAsync(contexto, 200, new
+                    {
+                        sucesso = true,
+                        mensagem = estavaRodando ? "Processamento interrompido; aguardando novo comando de início" : "O processamento já estava parado"
+                    });
+                }
                 else if (metodo == "GET" && caminho == "/api/ariba/status")
                     await ResponderAsync(contexto, 200, Status());
                 else

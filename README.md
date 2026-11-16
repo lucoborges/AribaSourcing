@@ -18,6 +18,7 @@ O programa escuta em `http://localhost:6005/` (`Api:Url` no `appsettings.json`) 
 | Rota | Uso |
 | --- | --- |
 | `POST /api/ariba/iniciar` | Inicia o processamento ou troca a prioridade (vale a partir do próximo ciclo, que é adiantado). |
+| `POST /api/ariba/parar` | Interrompe o ciclo em andamento e volta a esperar um comando de início (o programa continua no ar). O gateway ainda não repassa esta rota: quem roda no mesmo servidor chama direto na porta 6005. |
 | `GET /api/ariba/status` | Situação atual: estado, prioridade, ciclo e resultado do último ciclo. |
 | `GET /health` | Rota de saúde, sem autenticação: `status`, `versao` (com o commit), `ambiente`, `estado`, `ciclo`. Usada pelo deploy. |
 
