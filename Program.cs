@@ -1,4 +1,4 @@
-﻿using CotacoesAriba;
+using CotacoesAriba;
 using OfficeOpenXml;
 
 class Program
@@ -104,7 +104,17 @@ class Program
             {
                 processador = new ProcessadorAutomatico(prioridade);
                 emExecucao = processador;
-                var estatisticas = await processador.ExecutarProcessamentoCompletoAsync();
+                var execucao = processador.ExecutarProcessamentoCompletoAsync();
+                var limite = TimeSpan.FromMinutes(config.Ciclo.TempoMaximoMinutos);
+                if (await Task.WhenAny(execucao, Task.Delay(limite)) != execucao)
+                {
+                    // Chrome travado: fechar o navegador faz as chamadas pendentes falharem e o ciclo terminar
+                    Log.Erro($"Ciclo {controle.Ciclo} passou de {limite.TotalMinutes:0} min; fechando o navegador");
+                    try { await processador.Fechar(); } catch { }
+                    try { await execucao.WaitAsync(TimeSpan.FromMinutes(2)); } catch { }
+                    throw new TimeoutException($"ciclo encerrado depois de {limite.TotalMinutes:0} min");
+                }
+                var estatisticas = await execucao;
 
                 controle.UltimoCicloEm = DateTime.Now;
                 controle.CotacoesUltimoCiclo = estatisticas.CotacoesRegistradas;

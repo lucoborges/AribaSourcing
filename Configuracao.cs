@@ -21,6 +21,7 @@ namespace CotacoesAriba
         public CaminhosConfig Caminhos { get; set; } = new();
         public CicloConfig Ciclo { get; set; } = new();
         public LogConfig Log { get; set; } = new();
+        public LoginConfig Login { get; set; } = new();
 
         public class ApiConfig
         {
@@ -39,6 +40,14 @@ namespace CotacoesAriba
             public string PlanilhaControle { get; set; } = "";
             public string PlanilhaSenhas { get; set; } = "";
             public string PastaDocumentos { get; set; } = "";
+            public string AbaPlanilhaControle { get; set; } = "COTAÇÕES 2025";
+        }
+
+        public class LoginConfig
+        {
+            public int RecusasAntesDePausar { get; set; } = 2;
+            public double PausaMinutos { get; set; } = 60;
+            public double EsquecerSenhaRecusadaHoras { get; set; } = 12;
         }
 
         public class CicloConfig
@@ -46,6 +55,7 @@ namespace CotacoesAriba
             public double IntervaloMinutos { get; set; } = 5;
             public double EsperaAposErroSegundos { get; set; } = 30;
             public bool RetomarUltimaPrioridade { get; set; } = true;
+            public double TempoMaximoMinutos { get; set; } = 45;
         }
 
         public class LogConfig

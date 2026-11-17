@@ -1,4 +1,4 @@
-﻿// GerenciadorLogin.cs
+// GerenciadorLogin.cs
 using Microsoft.Playwright;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -84,9 +84,8 @@ namespace CotacoesAriba
             ["4"] = "CNPJ_UNIAO"
         };
 
-        // Senhas da planilha que o portal já recusou nesta execução: não são tentadas de novo a cada ciclo,
-        // para não bloquear a conta por excesso de tentativas
-        private static readonly HashSet<string> SenhasRecusadas = new();
+        // Recusas e senhas recusadas valem entre ciclos, para não bloquear a conta por excesso de tentativas
+        private static ControleTentativasLogin Tentativas => ControleTentativasLogin.Atual;
 
         private IPlaywright _playwright;
         private IBrowser _browser;
@@ -128,7 +127,7 @@ namespace CotacoesAriba
                 .Select(ext => PlanilhaControle + ext)
                 .FirstOrDefault(File.Exists);
 
-            _excelDb = new ExcelDatabaseManager(planilha ?? PlanilhaControle + ".xlsx");
+            _excelDb = new ExcelDatabaseManager(planilha ?? PlanilhaControle + ".xlsx", Configuracao.Atual.Caminhos.AbaPlanilhaControle);
         }
 
         // ------------------------------------------------------------------ contas
@@ -223,51 +222,73 @@ namespace CotacoesAriba
 
             string rotulo = $"Conta {chaveConta} ({conta.Nome})";
 
-            var (pagina, motivo) = await TentarLoginAsync(conta);
+            if (Tentativas.PausadaAte(conta.Email, DateTime.Now) is DateTime pausa)
+            {
+                Log.Aviso($"{rotulo}: login em pausa até {pausa:HH:mm} depois de recusas seguidas (evita bloquear a conta)");
+                return null;
+            }
+
+            var (pagina, motivo, recusado) = await TentarLoginAsync(conta);
             if (pagina != null)
             {
+                Tentativas.RegistrarSucesso(conta.Email);
                 Log.Info($"{rotulo}: login realizado");
                 return pagina;
             }
 
-            Log.Aviso($"{rotulo}: falha no login ({motivo}); consultando a planilha de senhas");
-
-            var senhasDaPlanilha = PlanilhaSenhas.BuscarSenhas(conta.Email, conta.Senha)
-                .Where(s => !SenhasRecusadas.Contains(ChaveSenha(conta, s)))
-                .ToList();
-
-            if (senhasDaPlanilha.Count == 0)
+            // Timeout, portal fora do ar, navegador que não abriu: não é senha errada; tenta no próximo ciclo
+            if (!recusado)
             {
-                Log.Erro($"{rotulo}: login não realizado; a planilha de senhas não tem uma senha diferente para esta conta");
+                Log.Erro($"{rotulo}: login não realizado por falha técnica ({motivo}); a senha não foi questionada");
                 return null;
             }
 
+            Log.Aviso($"{rotulo}: login recusado pelo portal ({motivo}); consultando a planilha de senhas");
+
+            var senhasDaPlanilha = PlanilhaSenhas.BuscarSenhas(conta.Email, conta.Senha)
+                .Where(s => !Tentativas.SenhaJaRecusada(conta.Email, s, DateTime.Now))
+                .ToList();
+
             foreach (var senha in senhasDaPlanilha)
             {
-                (pagina, motivo) = await TentarLoginAsync(conta with { Senha = senha });
+                (pagina, motivo, recusado) = await TentarLoginAsync(conta with { Senha = senha });
                 if (pagina != null)
                 {
                     AtualizarSenha(chaveConta, senha);
+                    Tentativas.RegistrarSucesso(conta.Email);
                     Log.Info($"{rotulo}: senha atualizada pela planilha de senhas; login realizado");
                     return pagina;
                 }
-                SenhasRecusadas.Add(ChaveSenha(conta, senha));
+                if (!recusado)
+                {
+                    Log.Erro($"{rotulo}: login não realizado por falha técnica ao testar a senha da planilha ({motivo})");
+                    return null;
+                }
+                Tentativas.RegistrarSenhaRecusada(conta.Email, senha, DateTime.Now);
             }
 
-            Log.Erro($"{rotulo}: login não realizado; a senha da planilha também foi recusada ({motivo})");
+            string resumo = senhasDaPlanilha.Count == 0
+                ? "a planilha de senhas não tem uma senha diferente para esta conta"
+                : $"a senha da planilha também foi recusada ({motivo})";
+            var pausadaAte = Tentativas.RegistrarRecusa(conta.Email, DateTime.Now);
+            Log.Erro($"{rotulo}: login não realizado; {resumo}" +
+                     (pausadaAte is DateTime ate ? $". Nova tentativa só às {ate:HH:mm}, para não bloquear a conta" : ""));
             return null;
         }
 
-        private static string ChaveSenha(Conta conta, string senha) => $"{conta.Email.ToLowerInvariant()}|{senha}";
-
-        private async Task<(IPage pagina, string motivoFalha)> TentarLoginAsync(Conta conta)
+        /// <summary>
+        /// recusado = o portal respondeu e recusou o login (continua na tela de login ou mostrou erro).
+        /// Exceções (timeout, navegador, rede) voltam com recusado = false.
+        /// </summary>
+        private async Task<(IPage pagina, string motivoFalha, bool recusado)> TentarLoginAsync(Conta conta)
         {
             IPage page = null;
             try
             {
                 if (_browser == null)
                 {
-                    _playwright = await Playwright.CreateAsync();
+                    // Reaproveita o Playwright se uma abertura anterior do navegador falhou (não deixa node.exe órfão)
+                    _playwright ??= await Playwright.CreateAsync();
                     // No servidor só funciona com o Chrome instalado; onde ele não existe neste caminho
                     // (máquina local), usa o Chromium do próprio Playwright
                     string caminhoChrome = Configuracao.Atual.Caminhos.Chrome;
@@ -333,11 +354,12 @@ namespace CotacoesAriba
                 if (motivo != null)
                 {
                     await page.CloseAsync();
-                    return (null, motivo);
+                    // "Área logada não reconhecida" não prova senha errada: é tratada como falha técnica
+                    return (null, motivo, motivo != MotivoAreaNaoReconhecida);
                 }
 
                 await Task.Delay(5000);
-                return (page, null);
+                return (page, null, false);
             }
             catch (Exception ex)
             {
@@ -345,7 +367,7 @@ namespace CotacoesAriba
                 {
                     try { await page.CloseAsync(); } catch { }
                 }
-                return (null, ex.Message.Split('\n')[0].Trim());
+                return (null, ex.Message.Split('\n')[0].Trim(), false);
             }
         }
 
@@ -378,8 +400,10 @@ namespace CotacoesAriba
             // Frames e conteúdo extenso são comuns na área logada do Ariba
             if (page.Frames.Count > 1 || conteudo.Length > 5000) return null;
 
-            return "a área logada não foi reconhecida";
+            return MotivoAreaNaoReconhecida;
         }
+
+        private const string MotivoAreaNaoReconhecida = "a área logada não foi reconhecida";
 
         private static async Task<bool> PreencherPrimeiroAsync(IPage page, string[] seletores, string valor)
         {
@@ -490,7 +514,8 @@ namespace CotacoesAriba
 
         // ------------------------------------------------------------------ planilha de controle
 
-        public bool VerificarSeCotacaoJaFoiProcessada(string numeroCotacao)
+        /// <summary>Null quando a planilha não pôde ser lida: a cotação não deve ser tratada como nova.</summary>
+        public bool? VerificarSeCotacaoJaFoiProcessada(string numeroCotacao)
         {
             if (string.IsNullOrEmpty(numeroCotacao))
                 return false;
@@ -688,9 +713,17 @@ namespace CotacoesAriba
 
         public async Task FecharAsync()
         {
-            if (_browser != null)
-                await _browser.CloseAsync();
-            _playwright?.Dispose();
+            try
+            {
+                if (_browser != null)
+                    await _browser.CloseAsync();
+            }
+            finally
+            {
+                _browser = null;
+                _playwright?.Dispose();
+                _playwright = null;
+            }
         }
     }
 }

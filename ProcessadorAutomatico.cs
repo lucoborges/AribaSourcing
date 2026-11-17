@@ -1,4 +1,4 @@
-﻿// ProcessadorAutomatico.cs
+// ProcessadorAutomatico.cs
 using Microsoft.Playwright;
 using System.Text.RegularExpressions;
 
@@ -247,8 +247,9 @@ namespace CotacoesAriba
 
                         if (cotacoesProcessadas.Contains(numeroCotacao)) continue;
 
-                        // Já está na planilha de controle
-                        if (_gerenciador.VerificarSeCotacaoJaFoiProcessada(numeroCotacao))
+                        // Já está na planilha de controle, ou a planilha não pôde ser lida: fica para o próximo
+                        // ciclo, para não reabrir a cotação nem gravá-la em duplicidade
+                        if (_gerenciador.VerificarSeCotacaoJaFoiProcessada(numeroCotacao) != false)
                         {
                             cotacoesProcessadas.Add(numeroCotacao);
                             continue;

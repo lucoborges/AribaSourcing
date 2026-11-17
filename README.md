@@ -50,7 +50,7 @@ As senhas do portal mudam com frequência. Quando um login falha, o programa pro
 
 ## Configuração
 
-Endereços, portas, caminhos e tempos ficam no `appsettings.json` (seções `Api`, `Ariba`, `Caminhos`, `Ciclo`, `Log`). Ordem de leitura, o último vence:
+Endereços, portas, caminhos e tempos ficam no `appsettings.json` (seções `Api`, `Ariba`, `Caminhos`, `Ciclo`, `Login`, `Log`). Ordem de leitura, o último vence:
 
 1. `appsettings.json` (versionado, valores padrão)
 2. `appsettings.{Ambiente}.json` (o ambiente vem de `DOTNET_ENVIRONMENT`; sem ela vale `Production`)

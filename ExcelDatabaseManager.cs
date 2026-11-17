@@ -1,4 +1,4 @@
-﻿// ExcelDatabaseManager.cs
+// ExcelDatabaseManager.cs
 using OfficeOpenXml;
 
 namespace CotacoesAriba
@@ -7,29 +7,43 @@ namespace CotacoesAriba
     public class ExcelDatabaseManager
     {
         private readonly string _caminhoPlanilha;
+        private readonly string _abaCotacoes;
 
-        public ExcelDatabaseManager(string caminhoPlanilha)
+        public ExcelDatabaseManager(string caminhoPlanilha, string abaCotacoes = null)
         {
             if (!File.Exists(caminhoPlanilha))
                 throw new FileNotFoundException($"Planilha de controle não encontrada: {caminhoPlanilha}");
 
             _caminhoPlanilha = caminhoPlanilha;
+            _abaCotacoes = abaCotacoes;
         }
 
-        /// <summary>Procura o número da cotação em todas as células de todas as abas.</summary>
-        public bool CotacaoJaExiste(string numeroCotacao)
+        /// <summary>
+        /// Procura o número da cotação em todas as células de todas as abas.
+        /// Null quando a planilha não pôde ser lida (rede fora, arquivo corrompido): quem chama não deve
+        /// tratar a cotação como nova.
+        /// </summary>
+        public bool? CotacaoJaExiste(string numeroCotacao)
         {
             try
             {
-                using var package = new ExcelPackage(new FileInfo(_caminhoPlanilha));
+                using var package = AbrirParaLeitura();
                 return package.Workbook.Worksheets.Any(aba => ContemCotacao(aba, numeroCotacao));
             }
             catch (Exception ex)
             {
-                // Em caso de erro, considera que não foi processada para não bloquear
-                Log.Aviso($"Cotação {numeroCotacao}: não foi possível consultar a planilha de controle ({ex.Message})");
-                return false;
+                Log.Aviso($"Cotação {numeroCotacao}: planilha de controle ilegível; fica para o próximo ciclo ({ex.Message.Split('\n')[0].Trim()})");
+                return null;
             }
+        }
+
+        /// <summary>Leitura compartilhada: a planilha pode estar aberta no Excel de alguém.</summary>
+        private ExcelPackage AbrirParaLeitura()
+        {
+            using var stream = new FileStream(_caminhoPlanilha, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var package = new ExcelPackage();
+            package.Load(stream);
+            return package;
         }
 
         public bool AdicionarCotacaoNaPlanilha(
@@ -46,7 +60,8 @@ namespace CotacoesAriba
             {
                 using var package = new ExcelPackage(new FileInfo(_caminhoPlanilha));
 
-                var worksheet = package.Workbook.Worksheets["COTAÇÕES 2025"] ?? package.Workbook.Worksheets[0];
+                var worksheet = (string.IsNullOrWhiteSpace(_abaCotacoes) ? null : package.Workbook.Worksheets[_abaCotacoes])
+                                ?? package.Workbook.Worksheets[0];
 
                 // Primeira linha vazia depois da última linha com dados na coluna A
                 int ultimaLinha = worksheet.Dimension?.End.Row ?? 1;
@@ -133,8 +148,8 @@ namespace CotacoesAriba
         {
             try
             {
-                using var package = new ExcelPackage(new FileInfo(_caminhoPlanilha));
-                return ContemCotacao(package.Workbook.Worksheets[0], numeroCotacao);
+                using var package = AbrirParaLeitura();
+                return package.Workbook.Worksheets.Any(aba => ContemCotacao(aba, numeroCotacao));
             }
             catch
             {
