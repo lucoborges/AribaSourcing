@@ -1,4 +1,4 @@
-# ============================================================
+﻿# ============================================================
 # Cria a pasta de produção e a tarefa agendada que sobe o AribaSourcing no boot.
 # Rode UMA vez no servidor, em um PowerShell como Administrador:
 #

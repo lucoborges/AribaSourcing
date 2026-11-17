@@ -1,4 +1,4 @@
-# ============================================================
+﻿# ============================================================
 # Deploy do AribaSourcing no servidor (chamado pelo workflow .github/workflows/deploy.yml).
 #   1. compila e testa ANTES de parar o que está rodando
 #   2. faz backup da versão atual
