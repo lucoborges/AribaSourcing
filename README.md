@@ -40,7 +40,7 @@ A entrada geral do gateway também serve (`POST http://<gateway>:5000/api/gatewa
 
 ## Senhas
 
-As senhas do portal mudam com frequência. Quando um login falha, o programa procura o login da conta na planilha `<caminho interno>` (linhas da AEGEA/ESTÁCIO/Ariba, colunas `LOGIN` e `SENHA`). Se a senha de lá for diferente e o login funcionar com ela, o `contas.json` em uso é atualizado. Uma senha da planilha recusada pelo portal não é tentada de novo até o programa reiniciar, para não bloquear a conta.
+As senhas do portal mudam com frequência. Quando um login falha, o programa procura o login da conta na planilha `<caminho interno>` (linhas da AEGEA/ESTÁCIO/Ariba, colunas `LOGIN` e `SENHA`). Se a senha de lá for diferente e o login funcionar com ela, o `contas.json` em uso é atualizado. Para não bloquear a conta, depois de 2 recusas seguidas ela fica 1 hora em pausa, e uma senha da planilha recusada pelo portal só é tentada de novo depois de 12 horas (`Login` no `appsettings.json`). Isso fica em `tentativas-login.json` e vale também depois de um reinício; das senhas só é gravado um hash.
 
 ## Requisitos
 
@@ -86,7 +86,7 @@ Estrutura em `C:\Apps\AribaSourcing`:
 
 | Pasta | Conteúdo |
 | --- | --- |
-| `app\` | Build de Release em uso, mais `contas.json`, `appsettings.local.json` e `estado.json` (preservados no deploy) |
+| `app\` | Build de Release em uso, mais `contas.json`, `appsettings.local.json`, `estado.json` e `tentativas-login.json` (preservados no deploy) |
 | `backups\` | As 5 últimas versões, uma por deploy |
 | `fonte\` | Cópia do repositório usada pelo deploy para compilar |
 

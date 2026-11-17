@@ -5,7 +5,7 @@
 #   3. para a tarefa, troca os arquivos e inicia
 #   4. confere /health; se não voltar com a versão nova, restaura o backup
 # Compatível com Windows PowerShell 4 (Server 2012 R2). Não mexe em contas.json,
-# appsettings.local.json, estado.json nem na pasta Logs.
+# appsettings.local.json, estado.json, tentativas-login.json nem na pasta Logs.
 # ============================================================
 param(
     [string]$Raiz = 'C:\Apps\AribaSourcing',
@@ -21,7 +21,7 @@ $fonte = Split-Path $PSScriptRoot -Parent
 $app = Join-Path $Raiz 'app'
 $backups = Join-Path $Raiz 'backups'
 $novo = Join-Path $Raiz 'novo'
-$preservar = 'contas.json', 'appsettings.local.json', 'estado.json'
+$preservar = 'contas.json', 'appsettings.local.json', 'estado.json', 'tentativas-login.json'
 
 function Executar([string]$descricao, [scriptblock]$comando) {
     & $comando

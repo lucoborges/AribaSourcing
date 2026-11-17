@@ -14,6 +14,8 @@ appsettings.local.json
 
 # Saídas do programa
 estado.json
+tentativas-login.json
+tentativas-login.json.tmp
 Logs/
 diagnostico/
 logs-local/

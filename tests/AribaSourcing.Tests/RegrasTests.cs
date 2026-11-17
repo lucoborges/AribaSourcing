@@ -44,6 +44,32 @@ public class ControleTentativasLoginTests
         Assert.False(controle.SenhaJaRecusada("a@x", "s2", T0));
         Assert.False(controle.SenhaJaRecusada("a@x", "s1", T0.AddHours(13)));
     }
+
+    [Fact]
+    public void Pausa_e_senha_recusada_sobrevivem_a_um_reinicio_sem_gravar_a_senha()
+    {
+        string arquivo = Path.Combine(Path.GetTempPath(), "tentativas-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var agora = DateTime.Now;
+            var antes = new ControleTentativasLogin(2, TimeSpan.FromMinutes(60), TimeSpan.FromHours(12), arquivo);
+            antes.RegistrarRecusa("a@x", agora);
+            var pausa = antes.RegistrarRecusa("a@x", agora);
+            antes.RegistrarSenhaRecusada("b@x", "senha-secreta", agora);
+            antes.RegistrarRecusa("c@x", agora);
+
+            var depois = new ControleTentativasLogin(2, TimeSpan.FromMinutes(60), TimeSpan.FromHours(12), arquivo);
+
+            Assert.Equal(pausa, depois.PausadaAte("a@x", agora.AddMinutes(1)));
+            Assert.True(depois.SenhaJaRecusada("b@x", "senha-secreta", agora.AddHours(1)));
+            Assert.NotNull(depois.RegistrarRecusa("c@x", agora)); // a 1ª recusa de antes também contou
+            Assert.DoesNotContain("senha-secreta", File.ReadAllText(arquivo));
+        }
+        finally
+        {
+            File.Delete(arquivo);
+        }
+    }
 }
 
 public class PlanilhaControleTests : IDisposable
