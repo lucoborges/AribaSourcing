@@ -24,6 +24,9 @@ $gatilho = New-ScheduledTaskTrigger -AtStartup
 $config = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
     -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+# No PowerShell 4 (Server 2012 R2) o TimeSpan zero sai vazio e o Windows aplica o padrão de 72 h,
+# que encerraria o robô 3 dias depois de cada boot. PT0S = sem limite.
+$config.ExecutionTimeLimit = 'PT0S'
 
 if ($Interativo) {
     $principal = New-ScheduledTaskPrincipal -UserId $Usuario -LogonType Interactive -RunLevel Highest
@@ -36,7 +39,9 @@ if ($Interativo) {
         -Description 'AribaSourcing - extrai cotações do SAP Ariba' -Force | Out-Null
 }
 
-Write-Host "Tarefa '$Tarefa' criada. Pasta de produção: $app"
+$limite = (Get-ScheduledTask -TaskName $Tarefa).Settings.ExecutionTimeLimit
+if ($limite -ne 'PT0S') { Write-Warning "Limite de execução ficou '$limite' (esperado PT0S, sem limite)" }
+Write-Host "Tarefa '$Tarefa' criada (limite de execução: $limite). Pasta de produção: $app"
 Write-Host "Antes do primeiro deploy, coloque em $app :"
 Write-Host "  - contas.json (credenciais do Ariba)"
 Write-Host "  - appsettings.local.json com a chave da API, se for usar autenticação"

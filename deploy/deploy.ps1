@@ -67,15 +67,18 @@ Executar 'Testes' { dotnet test (Join-Path $fonte 'tests\AribaSourcing.Tests') -
 Executar 'Publicação' { dotnet publish (Join-Path $fonte 'AribaSourcing.csproj') -c Release -o $novo --nologo -v q "-p:SourceRevisionId=$Commit" }
 if (-not (Test-Path (Join-Path $novo 'AribaSourcing.exe'))) { throw 'A publicação não gerou o AribaSourcing.exe' }
 
-# Modo preparação: enquanto a tarefa agendada não existe, a produção ainda é a versão antiga (fora de C:\Apps).
-# O build validado vai para app\ (que não está rodando) e nada é parado.
-if (-not (Get-ScheduledTask -TaskName $Tarefa -ErrorAction SilentlyContinue)) {
+# Modo preparação: enquanto a tarefa agendada não existe, ou a versão antiga ainda roda de outra pasta
+# (Desktop), a produção é a antiga. O build validado vai para app\ (que não está rodando) e nada é parado.
+$antigo = @(Get-CimInstance Win32_Process -Filter "Name='AribaSourcing.exe'" |
+    Where-Object { $_.ExecutablePath -and -not $_.ExecutablePath.StartsWith($app, [StringComparison]::OrdinalIgnoreCase) })
+if ($antigo.Count -gt 0 -or -not (Get-ScheduledTask -TaskName $Tarefa -ErrorAction SilentlyContinue)) {
     $rodando = @(Get-CimInstance Win32_Process -Filter "Name='AribaSourcing.exe'" |
         Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($app, [StringComparison]::OrdinalIgnoreCase) })
     if ($rodando.Count -gt 0) { throw "Tarefa '$Tarefa' não existe, mas há AribaSourcing rodando de $app. Nada foi trocado." }
     Copiar $novo $app -Preservando
     Remove-Item $novo -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Host "PREPARAÇÃO: tarefa '$Tarefa' ainda não instalada (deploy\instalar-tarefa.ps1)."
+    if ($antigo.Count -gt 0) { Write-Host "PREPARAÇÃO: a versão antiga ainda está rodando ($($antigo[0].ExecutablePath))." }
+    else { Write-Host "PREPARAÇÃO: tarefa '$Tarefa' ainda não instalada (deploy\instalar-tarefa.ps1)." }
     Write-Host "   Build de $Commit testado e copiado para $app; nada foi parado nem iniciado."
     exit 0
 }
