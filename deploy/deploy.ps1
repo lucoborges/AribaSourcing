@@ -30,7 +30,7 @@ function Executar([string]$descricao, [scriptblock]$comando) {
 
 function Copiar([string]$de, [string]$para, [switch]$Preservando) {
     $argumentos = @($de, $para, '/MIR', '/R:2', '/W:2', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
-    if ($Preservando) { $argumentos += @('/XF') + $preservar + @('/XD', 'Logs') }
+    if ($Preservando) { $argumentos += @('/XF') + $preservar + @('/XD', 'Logs', 'diagnostico') }
     robocopy @argumentos | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Cópia de $de para $para falhou (robocopy $LASTEXITCODE)" }
     $global:LASTEXITCODE = 0

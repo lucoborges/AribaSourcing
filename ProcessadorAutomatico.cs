@@ -157,6 +157,48 @@ namespace CotacoesAriba
             Log.Info($"{empresa}/{cliente} (conta {chaveConta}): {abertas} cotações abertas | {novas} novas registradas");
         }
 
+        /// <summary>
+        /// Diagnóstico de quando a lista não carrega: endereço (sem a query, que pode ter sessão), título e
+        /// quadros da página, mais uma captura de tela na pasta local "diagnostico" (só as 20 mais recentes;
+        /// fica no servidor, não na pasta pública do log).
+        /// </summary>
+        private static async Task<string> DescreverPaginaAsync(IPage pagina, string rotulo)
+        {
+            var partes = new List<string>();
+            try
+            {
+                var uri = new Uri(pagina.Url);
+                partes.Add($"página {uri.Host}{uri.AbsolutePath}");
+                partes.Add($"título \"{await pagina.TitleAsync()}\"");
+                var quadros = pagina.Frames.Skip(1)
+                    .Select(f => string.IsNullOrEmpty(f.Name) ? "(sem nome)" : f.Name).ToList();
+                partes.Add(quadros.Count == 0 ? "nenhum iframe" : $"iframes: {string.Join(", ", quadros)}");
+            }
+            catch (Exception ex)
+            {
+                partes.Add($"página não pôde ser lida: {ex.Message.Split('\n')[0].Trim()}");
+            }
+
+            try
+            {
+                string pasta = Path.Combine(AppContext.BaseDirectory, "diagnostico");
+                Directory.CreateDirectory(pasta);
+                string arquivo = Path.Combine(pasta, $"{DateTime.Now:yyyyMMdd-HHmmss}-{rotulo}.png");
+                await pagina.ScreenshotAsync(new PageScreenshotOptions { Path = arquivo, FullPage = true, Timeout = 15000 });
+                foreach (var antigo in new DirectoryInfo(pasta).GetFiles("*.png")
+                             .OrderByDescending(f => f.CreationTimeUtc).Skip(20))
+                {
+                    try { antigo.Delete(); } catch { }
+                }
+                partes.Add($"captura {Path.GetFileName(arquivo)}");
+            }
+            catch (Exception ex)
+            {
+                partes.Add($"sem captura: {ex.Message.Split('\n')[0].Trim()}");
+            }
+            return string.Join(" | ", partes);
+        }
+
         private async Task<int> ProcessarCotacoesDaContaPrioritariaAsync(IPage pagina, string contaChave, string cliente, string empresa)
         {
             int cotacoesProcessadas = 0;
@@ -167,7 +209,8 @@ namespace CotacoesAriba
                 var frameSupplier = await _gerenciador.ObterFrameSupplierSeguroAsync(pagina);
                 if (frameSupplier == null)
                 {
-                    Log.Aviso($"{empresa}/{cliente} (conta {contaChave}): lista de cotações não carregou");
+                    Log.Aviso($"{empresa}/{cliente} (conta {contaChave}): lista de cotações não carregou | " +
+                              await DescreverPaginaAsync(pagina, $"{cliente}-conta{contaChave}"));
                     return 0;
                 }
 

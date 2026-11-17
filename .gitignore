@@ -15,6 +15,7 @@ appsettings.local.json
 # Saídas do programa
 estado.json
 Logs/
+diagnostico/
 logs-local/
 Cotacoes_Ariba/
 Relatorio_Prioridade_*.txt
