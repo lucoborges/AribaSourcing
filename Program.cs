@@ -8,6 +8,12 @@ class Program
         Log.Iniciar();
         ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
 
+        // O Node.js do Playwright se recusa a abrir no Windows Server 2012 R2 (servidor2) sem esta variável
+        // ("Node.js is only supported on Windows 10...") e o navegador nem chega a abrir. Antes o
+        // gerenciador-maestro a definia ao iniciar o robô; a tarefa agendada não define, então fica aqui.
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NODE_SKIP_PLATFORM_CHECK")))
+            Environment.SetEnvironmentVariable("NODE_SKIP_PLATFORM_CHECK", "1");
+
         var config = Configuracao.Atual;
         TimeSpan IntervaloEntreCiclos = TimeSpan.FromMinutes(config.Ciclo.IntervaloMinutos);
         TimeSpan EsperaAposErro = TimeSpan.FromSeconds(config.Ciclo.EsperaAposErroSegundos);
