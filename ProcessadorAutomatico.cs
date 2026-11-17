@@ -117,9 +117,12 @@ namespace CotacoesAriba
                         break;
 
                     case "4": // UNIÃO - AEGEA e depois Estácio
-                        await _gerenciador.NavegarParaAegeaAsync(pagina);
-                        await Task.Delay(15000);
-                        await ProcessarClienteAsync(pagina, chaveConta, "AEGEA", empresa);
+                        // Sem a AEGEA aberta, não processa: a página seria de outro cliente
+                        if (await _gerenciador.NavegarParaAegeaAsync(pagina))
+                        {
+                            await Task.Delay(15000);
+                            await ProcessarClienteAsync(pagina, chaveConta, "AEGEA", empresa);
+                        }
 
                         if (await NavegarParaEstacioAsync(pagina))
                         {
@@ -568,9 +571,11 @@ namespace CotacoesAriba
                         break;
 
                     case "2": // ALIANÇA AEGEA - apenas AEGEA
-                        await _gerenciador.NavegarParaAegeaAsync(pagina);
-                        await Task.Delay(5000);
-                        cotacoesEncontradas.AddRange(await BuscarCotacoesNaPaginaAsync(pagina));
+                        if (await _gerenciador.NavegarParaAegeaAsync(pagina))
+                        {
+                            await Task.Delay(5000);
+                            cotacoesEncontradas.AddRange(await BuscarCotacoesNaPaginaAsync(pagina));
+                        }
                         break;
 
                     case "3": // VENTURA - AEGEA e depois Estácio
@@ -585,9 +590,11 @@ namespace CotacoesAriba
                         break;
 
                     case "4": // UNIÃO - AEGEA e depois Estácio
-                        await _gerenciador.NavegarParaAegeaAsync(pagina);
-                        await Task.Delay(5000);
-                        cotacoesEncontradas.AddRange(await BuscarCotacoesNaPaginaAsync(pagina));
+                        if (await _gerenciador.NavegarParaAegeaAsync(pagina))
+                        {
+                            await Task.Delay(5000);
+                            cotacoesEncontradas.AddRange(await BuscarCotacoesNaPaginaAsync(pagina));
+                        }
 
                         if (await NavegarParaEstacioAsync(pagina))
                         {

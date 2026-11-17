@@ -460,22 +460,38 @@ namespace CotacoesAriba
             {
                 await Task.Delay(3000);
 
-                // Menu "Mais..."
-                await page.WaitForSelectorAsync("a.w-tabitem-a[href='#']", new PageWaitForSelectorOptions
+                // O cliente é escolhido pelo NOME. O id do item (antes "a#_c0b6dd") é gerado pelo Ariba e
+                // muda quando entram clientes novos no menu: em 17/11/2026 ele já levava para a VLI.
+                var abaAegea = page.Locator("a.w-tabitem-a:has-text('AEGEA')");
+                if (await abaAegea.CountAsync() > 0 && await abaAegea.First.IsVisibleAsync())
                 {
-                    Timeout = 15000,
-                    State = WaitForSelectorState.Visible
-                });
-                await page.ClickAsync("a.w-tabitem-a[href='#']");
-                await Task.Delay(2500);
+                    await abaAegea.First.ClickAsync();
+                }
+                else
+                {
+                    // Menu "Mais..."
+                    await page.WaitForSelectorAsync("a.w-tabitem-a[href='#']", new PageWaitForSelectorOptions
+                    {
+                        Timeout = 15000,
+                        State = WaitForSelectorState.Visible
+                    });
+                    await page.ClickAsync("a.w-tabitem-a[href='#']");
+                    await Task.Delay(2500);
 
-                // "AEGEA SANEAMENTO E PARTICIPACOES S.A."
-                await page.WaitForSelectorAsync("a#_c0b6dd", new PageWaitForSelectorOptions
-                {
-                    Timeout = 10000,
-                    State = WaitForSelectorState.Visible
-                });
-                await page.ClickAsync("a#_c0b6dd");
+                    // "AEGEA SANEAMENTO E PARTICIPACOES S.A."
+                    var itemAegea = page.Locator("a:has-text('AEGEA SANEAMENTO'), a:has-text('AEGEA')")
+                        .Filter(new LocatorFilterOptions { Visible = true });
+                    try
+                    {
+                        await itemAegea.First.WaitForAsync(new LocatorWaitForOptions { Timeout = 10000 });
+                    }
+                    catch (PlaywrightException)
+                    {
+                        Log.Aviso("Navegação para AEGEA falhou: item 'AEGEA' não encontrado no menu 'Mais...'");
+                        return false;
+                    }
+                    await itemAegea.First.ClickAsync();
+                }
 
                 await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
                 await Task.Delay(6000);
