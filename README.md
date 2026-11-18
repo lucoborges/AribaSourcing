@@ -8,7 +8,7 @@ Automação em .NET 8 + Playwright que acompanha cotações no SAP Ariba Sourcin
 - Com a prioridade definida, roda em ciclos (5 minutos entre um e outro). Para cada conta das empresas prioritárias, abre o Ariba no Chrome, entra e processa as cotações novas (`GerenciadorLogin.cs`, `ProcessadorAutomatico.cs`). Nas empresas não prioritárias apenas confere as cotações e avisa no log quando alguma existe só nelas.
 - Grava os resultados na planilha Excel de controle (`ExcelDatabaseManager.cs`) e salva o documento de cada cotação.
 - Se o login falhar, busca a senha atual da conta na planilha de senhas e atualiza o `contas.json` (`PlanilhaSenhas.cs`).
-- A única saída além disso é o log (`Log.cs`): `<caminho interno>`, uma linha por evento do fluxo, com rotação por tamanho (`aribasourcing.1.txt` até `.5.txt`; pasta e limites em `Log` no `appsettings.json`). Senhas nunca são gravadas no log.
+- A única saída além disso é o log (`Log.cs`): `aribasourcing.txt` na pasta de `Log:Pasta`, uma linha por evento do fluxo, com rotação por tamanho (`aribasourcing.1.txt` até `.5.txt`; pasta e limites em `Log` no `appsettings.json`). Senhas nunca são gravadas no log.
 - O Ariba não funciona em modo headless, então o navegador abre com janela; ela pode ficar fora da tela para rodar em segundo plano (`JanelaHelper.cs`).
 
 ## Início e prioridade pela API
@@ -40,7 +40,7 @@ A entrada geral do gateway também serve (`POST http://<gateway>:5000/api/gatewa
 
 ## Senhas
 
-As senhas do portal mudam com frequência. Quando um login falha, o programa procura o login da conta na planilha `<caminho interno>` (linhas da AEGEA/ESTÁCIO/Ariba, colunas `LOGIN` e `SENHA`). Se a senha de lá for diferente e o login funcionar com ela, o `contas.json` em uso é atualizado. Para não bloquear a conta, depois de 2 recusas seguidas ela fica 1 hora em pausa, e uma senha da planilha recusada pelo portal só é tentada de novo depois de 12 horas (`Login` no `appsettings.json`). Isso fica em `tentativas-login.json` e vale também depois de um reinício; das senhas só é gravado um hash.
+As senhas do portal mudam com frequência. Quando um login falha, o programa procura o login da conta na planilha de senhas (`Caminhos:PlanilhaSenhas`) (linhas da AEGEA/ESTÁCIO/Ariba, colunas `LOGIN` e `SENHA`). Se a senha de lá for diferente e o login funcionar com ela, o `contas.json` em uso é atualizado. Para não bloquear a conta, depois de 2 recusas seguidas ela fica 1 hora em pausa, e uma senha da planilha recusada pelo portal só é tentada de novo depois de 12 horas (`Login` no `appsettings.json`). Isso fica em `tentativas-login.json` e vale também depois de um reinício; das senhas só é gravado um hash.
 
 ## Requisitos
 
@@ -60,11 +60,8 @@ Endereços, portas, caminhos e tempos ficam no `appsettings.json` (seções `Api
 As credenciais **não ficam no código nem no `appsettings.json`**:
 
 - Contas do Ariba: crie o `contas.json` a partir de `contas.example.json`. O programa o procura no caminho da variável `ARIBA_CONTAS_ARQUIVO`, depois na pasta do executável e na pasta atual.
-- Chave da API: coloque em `appsettings.local.json`, ao lado do executável:
-
-```json
-{ "Api": { "Chave": "<valor longo e aleatório>" } }
-```
+- Chave da API, endereço do portal e caminhos internos (planilhas, documentos, log): ficam no
+  `appsettings.local.json`, ao lado do executável. Modelo em `appsettings.local.example.json`.
 
 ## Rodar na máquina de desenvolvimento
 
