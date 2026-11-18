@@ -9,7 +9,7 @@
 # Tarefas; ela não fica em nenhum arquivo. Compatível com Windows PowerShell 4.
 # ============================================================
 param(
-    [string]$Raiz = 'C:\Apps\AribaSourcing',
+    [string]$Raiz = 'C:\Services\AribaSourcing',
     [string]$Tarefa = 'AribaSourcing',
     [string]$Usuario = "$env:COMPUTERNAME\Administrator",
     [switch]$Interativo

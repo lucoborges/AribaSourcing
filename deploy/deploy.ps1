@@ -8,12 +8,14 @@
 # appsettings.local.json, estado.json, tentativas-login.json nem na pasta Logs.
 # ============================================================
 param(
-    [string]$Raiz = 'C:\Apps\AribaSourcing',
+    [string]$Raiz = 'C:\Services\AribaSourcing',
     [string]$Tarefa = 'AribaSourcing',
     [string]$UrlSaude = 'http://localhost:6005/health',
     [string]$Commit = $env:GITHUB_SHA,
     [int]$BackupsMantidos = 5,
-    [int]$EsperaSegundos = 90
+    [int]$EsperaSegundos = 90,
+    # Teste da volta automatica: sobe a versao nova normalmente e a trata como reprovada
+    [switch]$SimularFalha
 )
 
 $ErrorActionPreference = 'Stop'
@@ -101,6 +103,10 @@ try {
     Copiar $novo $app -Preservando
     Start-ScheduledTask -TaskName $Tarefa
     $ok = Aguardar-Saude $Commit
+    if ($ok -and $SimularFalha) {
+        Write-Host '   TESTE (-SimularFalha): a versao nova respondeu, mas sera tratada como reprovada.'
+        $ok = $false
+    }
 } catch {
     Write-Host "   erro na troca: $($_.Exception.Message)"
     $ok = $false

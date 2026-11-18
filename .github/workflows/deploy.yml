@@ -7,6 +7,11 @@ on:
     branches: [master]
     paths-ignore: ['**.md']
   workflow_dispatch:
+    inputs:
+      simular_falha:
+        description: 'Teste da volta automática: trata a versão nova como reprovada e restaura a anterior'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,7 +26,7 @@ jobs:
     runs-on: [self-hosted, ariba]
     timeout-minutes: 20
     env:
-      RAIZ: C:\Apps\AribaSourcing
+      RAIZ: C:\Services\AribaSourcing
     steps:
       # Sem actions/checkout: as actions em Node não rodam no Windows Server 2012 R2
       - name: Baixar o commit
@@ -51,5 +56,6 @@ jobs:
       - name: Compilar, testar, trocar e verificar (desfaz se falhar)
         shell: powershell
         run: |
-          & (Join-Path $env:RAIZ 'fonte\deploy\deploy.ps1') -Raiz $env:RAIZ -Commit $env:GITHUB_SHA
+          $simular = '${{ inputs.simular_falha }}' -eq 'true'
+          & (Join-Path $env:RAIZ 'fonte\deploy\deploy.ps1') -Raiz $env:RAIZ -Commit $env:GITHUB_SHA -SimularFalha:$simular
           exit $LASTEXITCODE

@@ -82,7 +82,7 @@ Os testes sobem a API em uma porta livre e chamam as rotas por HTTP (`/health`, 
 
 ## Produção (servidor2)
 
-Estrutura em `C:\Apps\AribaSourcing`:
+Estrutura em `C:\Services\AribaSourcing` (mesmo padrão dos outros programas do servidor2):
 
 | Pasta | Conteúdo |
 | --- | --- |
@@ -112,6 +112,8 @@ Todo push na `master` (ou execução manual do workflow *Deploy AribaSourcing*) 
 2. copia a versão atual para `backups\`;
 3. para a tarefa, troca os arquivos de `app\` e inicia de novo;
 4. espera `/health` responder com o commit novo (até 90 s); se não responder, restaura o backup, inicia a versão anterior e o workflow termina com erro.
+
+Para testar a volta automática, rode o workflow manualmente marcando *simular_falha*: a versão nova sobe, é tratada como reprovada e a anterior é restaurada (o workflow termina com erro, como esperado).
 
 Um deploy interrompe o ciclo em andamento; o programa retoma no início seguinte com a mesma prioridade. Para voltar manualmente a uma versão: pare a tarefa, copie a pasta desejada de `backups\` sobre `app\` e inicie a tarefa.
 
