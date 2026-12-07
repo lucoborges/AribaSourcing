@@ -45,7 +45,6 @@ namespace CotacoesAriba
 
         public class LoginConfig
         {
-            public int RecusasAntesDePausar { get; set; } = 2;
             public double PausaMinutos { get; set; } = 60;
             public double EsquecerSenhaRecusadaHoras { get; set; } = 12;
         }

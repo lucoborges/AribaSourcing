@@ -23,6 +23,7 @@ $fonte = Split-Path $PSScriptRoot -Parent
 $app = Join-Path $Raiz 'app'
 $backups = Join-Path $Raiz 'backups'
 $novo = Join-Path $Raiz 'novo'
+# contas.json: só versões antigas o usam; fica para a volta automática a uma delas funcionar
 $preservar = 'contas.json', 'appsettings.local.json', 'estado.json', 'tentativas-login.json'
 
 function Executar([string]$descricao, [scriptblock]$comando) {

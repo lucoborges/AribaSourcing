@@ -3,10 +3,15 @@ using OfficeOpenXml;
 
 class Program
 {
-    static async Task<int> Main()
+    static async Task<int> Main(string[] args)
     {
-        Log.Iniciar();
         ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
+
+        // Manutenção: mostra as contas que o programa lê da planilha de senhas (nunca as senhas) e sai
+        if (args.Any(a => a.Equals("--listar-contas", StringComparison.OrdinalIgnoreCase)))
+            return ListarContas();
+
+        Log.Iniciar();
 
         // O Node.js do Playwright se recusa a abrir no Windows Server 2012 R2 (servidor2) sem esta variável
         // ("Node.js is only supported on Windows 10...") e o navegador nem chega a abrir. Antes o
@@ -149,6 +154,38 @@ class Program
 
             // Um novo comando da API adianta o próximo ciclo
             await Task.WhenAny(Task.Delay(espera), controle.NovoComando);
+        }
+    }
+
+    /// <summary>--listar-contas: lista as contas lidas da planilha de senhas e quais têm a senha recusada. Não faz login.</summary>
+    private static int ListarContas()
+    {
+        try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }
+        try
+        {
+            Console.WriteLine($"Planilha de senhas: {PlanilhaSenhas.Caminho ?? Configuracao.Atual.Caminhos.PlanilhaSenhas + " (não encontrada)"}");
+            Console.WriteLine();
+            var (contas, avisos) = PlanilhaSenhas.CarregarContas();
+            var agora = DateTime.Now;
+            foreach (var conta in contas)
+            {
+                var recusada = ControleTentativasLogin.Atual.RecusadaAte(conta.Login, conta.Senha, agora);
+                string situacao = recusada is DateTime ate ? $"senha recusada pelo portal; nova tentativa às {ate:dd/MM HH:mm}" : "ok";
+                Console.WriteLine($"  {conta.Rotulo,-28} linha {conta.Linha,-4} {conta.Login,-40} {situacao}");
+            }
+            foreach (var aviso in avisos) Console.WriteLine($"  AVISO: {aviso}");
+
+            var semConta = ControleExecucao.Empresas.Where(e => contas.All(c => c.Empresa != e)).ToList();
+            if (semConta.Count > 0) Console.WriteLine($"  AVISO: nenhuma conta para {string.Join(", ", semConta)}");
+
+            Console.WriteLine();
+            Console.WriteLine($"{contas.Count} contas do Ariba.");
+            return contas.Count > 0 ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Não foi possível ler a planilha de senhas: {ex.Message}");
+            return 1;
         }
     }
 }

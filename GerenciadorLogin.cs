@@ -76,27 +76,16 @@ namespace CotacoesAriba
             "button[onclick*='print']"
         };
 
-        private static readonly Dictionary<string, string> CnpjPorConta = new()
-        {
-            ["1"] = "CNPJ_ALIANCA",
-            ["2"] = "CNPJ_ALIANCA",
-            ["3"] = "CNPJ_VENTURA",
-            ["4"] = "CNPJ_UNIAO"
-        };
-
         // Recusas e senhas recusadas valem entre ciclos, para não bloquear a conta por excesso de tentativas
         private static ControleTentativasLogin Tentativas => ControleTentativasLogin.Atual;
 
         private IPlaywright _playwright;
         private IBrowser _browser;
         private readonly ExcelDatabaseManager _excelDb;
-        private readonly string _caminhoContas;
 
-        // Contas do Ariba: carregadas de um arquivo local (contas.json), que NÃO vai para o repositório.
-        // Veja contas.example.json para o formato.
-        public readonly Dictionary<string, Conta> Contas;
-
-        public record Conta(string Nome, string Email, string Senha, string Cnpj = null);
+        // Contas do Ariba: lidas da planilha de senhas a cada ciclo (cada ciclo cria um GerenciadorLogin).
+        // Incluir uma conta ou trocar a senha é só mexer na planilha; nada de credencial no código ou em arquivo local.
+        public readonly IReadOnlyList<ContaAriba> Contas;
 
         public class ItemCotacao
         {
@@ -106,22 +95,15 @@ namespace CotacoesAriba
             public string Unidade { get; set; } = "unidade";
         }
 
-        private class ArquivoContas
-        {
-            public Dictionary<string, ContaArquivo> Contas { get; set; }
-        }
-
-        private class ContaArquivo
-        {
-            public string Nome { get; set; }
-            public string Email { get; set; }
-            public string Senha { get; set; }
-            public string Cnpj { get; set; }
-        }
-
         public GerenciadorLogin()
         {
-            (Contas, _caminhoContas) = CarregarContas();
+            var (contas, avisos) = PlanilhaSenhas.CarregarContas();
+            foreach (var aviso in avisos) Log.Aviso($"Planilha de senhas: {aviso}");
+            if (contas.Count == 0)
+                throw new InvalidOperationException("A planilha de senhas não tem nenhuma conta do Ariba da AEGEA ou da ESTÁCIO");
+            Contas = contas;
+            foreach (var empresa in ControleExecucao.Empresas.Where(e => contas.All(c => c.Empresa != e)))
+                Log.Aviso($"Planilha de senhas: nenhuma conta do Ariba para {empresa}");
 
             string planilha = new[] { ".xlsx", ".xls", ".xlsm", "" }
                 .Select(ext => PlanilhaControle + ext)
@@ -130,149 +112,64 @@ namespace CotacoesAriba
             _excelDb = new ExcelDatabaseManager(planilha ?? PlanilhaControle + ".xlsx", Configuracao.Atual.Caminhos.AbaPlanilhaControle);
         }
 
-        // ------------------------------------------------------------------ contas
-
-        private static (Dictionary<string, Conta> contas, string caminho) CarregarContas()
-        {
-            // Ordem de busca: variável de ambiente ARIBA_CONTAS_ARQUIVO, pasta do executável, pasta atual
-            var candidatos = new[]
-            {
-                Environment.GetEnvironmentVariable("ARIBA_CONTAS_ARQUIVO"),
-                Path.Combine(AppContext.BaseDirectory, "contas.json"),
-                Path.Combine(Directory.GetCurrentDirectory(), "contas.json")
-            };
-
-            string caminho = candidatos.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c) && File.Exists(c));
-            if (caminho == null)
-            {
-                throw new FileNotFoundException(
-                    "Arquivo de contas não encontrado. Crie um contas.json (modelo: contas.example.json) " +
-                    "ao lado do executável ou aponte a variável de ambiente ARIBA_CONTAS_ARQUIVO para ele.");
-            }
-
-            var opcoes = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-            var arquivo = JsonSerializer.Deserialize<ArquivoContas>(File.ReadAllText(caminho, Encoding.UTF8), opcoes);
-            if (arquivo?.Contas == null || arquivo.Contas.Count == 0)
-            {
-                throw new InvalidOperationException($"Nenhuma conta definida em {caminho}.");
-            }
-
-            var contas = new Dictionary<string, Conta>();
-            foreach (var (chave, c) in arquivo.Contas)
-            {
-                if (string.IsNullOrWhiteSpace(c?.Email) || string.IsNullOrWhiteSpace(c.Senha))
-                {
-                    throw new InvalidOperationException($"Conta \"{chave}\" em {caminho} está sem email ou senha.");
-                }
-                string cnpj = c.Cnpj ?? (CnpjPorConta.TryGetValue(chave, out var padrao) ? padrao : null);
-                contas[chave] = new Conta(c.Nome, c.Email, c.Senha, cnpj);
-            }
-            return (contas, caminho);
-        }
-
-        /// <summary>Troca a senha da conta em memória e no contas.json, para valer também nos próximos ciclos.</summary>
-        private void AtualizarSenha(string chaveConta, string novaSenha)
-        {
-            Contas[chaveConta] = Contas[chaveConta] with { Senha = novaSenha };
-
-            try
-            {
-                var raiz = JsonNode.Parse(File.ReadAllText(_caminhoContas, Encoding.UTF8)).AsObject();
-                var conta = Filho(Filho(raiz, "contas"), chaveConta);
-                string campoSenha = conta.Select(p => p.Key).First(k => k.Equals("senha", StringComparison.OrdinalIgnoreCase));
-                conta[campoSenha] = novaSenha;
-
-                var opcoes = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-                // Grava em um temporário e troca: uma queda no meio não deixa o contas.json truncado
-                string temporario = _caminhoContas + ".tmp";
-                File.WriteAllText(temporario, raiz.ToJsonString(opcoes), new UTF8Encoding(false));
-                File.Move(temporario, _caminhoContas, overwrite: true);
-            }
-            catch (Exception ex)
-            {
-                Log.Erro($"Conta {chaveConta}: a senha nova não pôde ser gravada em {_caminhoContas}", ex);
-            }
-        }
-
-        private static JsonObject Filho(JsonObject objeto, string nome) =>
-            objeto.First(p => p.Key.Equals(nome, StringComparison.OrdinalIgnoreCase)).Value.AsObject();
-
-        public static string NomeEmpresa(string chaveConta) => chaveConta switch
-        {
-            "1" => "ALIANÇA", // ALIANÇA ESTÁCIO
-            "2" => "ALIANÇA", // ALIANÇA AEGEA
-            "3" => "VENTURA", // VENTURA AEGEA/ESTÁCIO
-            "4" => "UNIÃO",   // UNIÃO AEGEA/ESTÁCIO
-            _ => $"Empresa {chaveConta}"
-        };
+        /// <summary>Contas da empresa, na ordem da planilha.</summary>
+        public List<ContaAriba> ContasDaEmpresa(string empresa) => Contas.Where(c => c.Empresa == empresa).ToList();
 
         // ------------------------------------------------------------------ login
 
         /// <summary>
-        /// Faz login na conta. Se o portal recusar, procura a senha atual na planilha de senhas,
-        /// tenta de novo e, dando certo, passa a usar a senha nova.
+        /// Faz login com a senha da planilha. Se o portal recusar, tenta as outras senhas do mesmo login nas
+        /// linhas do Ariba. Senha recusada fica segurada por um tempo (ver <see cref="ControleTentativasLogin"/>);
+        /// senha nova na planilha é tentada no ciclo seguinte.
         /// </summary>
-        public async Task<IPage> RealizarLoginAsync(string chaveConta)
+        public async Task<IPage> RealizarLoginAsync(ContaAriba conta)
         {
-            if (!Contas.TryGetValue(chaveConta, out var conta))
-            {
-                Log.Erro($"Conta {chaveConta} não existe no contas.json");
-                return null;
-            }
+            string rotulo = $"Conta {conta.Rotulo}";
+            var agora = DateTime.Now;
 
-            string rotulo = $"Conta {chaveConta} ({conta.Nome})";
-
-            if (Tentativas.PausadaAte(conta.Email, DateTime.Now) is DateTime pausa)
-            {
-                Log.Aviso($"{rotulo}: login em pausa até {pausa:HH:mm} depois de recusas seguidas (evita bloquear a conta)");
-                return null;
-            }
-
-            var (pagina, motivo, recusado) = await TentarLoginAsync(conta);
-            if (pagina != null)
-            {
-                Tentativas.RegistrarSucesso(conta.Email);
-                Log.Info($"{rotulo}: login realizado");
-                return pagina;
-            }
-
-            // Timeout, portal fora do ar, navegador que não abriu: não é senha errada; tenta no próximo ciclo
-            if (!recusado)
-            {
-                Log.Erro($"{rotulo}: login não realizado por falha técnica ({motivo}); a senha não foi questionada");
-                return null;
-            }
-
-            Log.Aviso($"{rotulo}: login recusado pelo portal ({motivo}); consultando a planilha de senhas");
-
-            var senhasDaPlanilha = PlanilhaSenhas.BuscarSenhas(conta.Email, conta.Senha)
-                .Where(s => !Tentativas.SenhaJaRecusada(conta.Email, s, DateTime.Now))
+            var senhas = new[] { conta.Senha }
+                .Concat(PlanilhaSenhas.BuscarSenhas(conta.Login, conta.Senha))
+                .Distinct()
+                .Where(s => !Tentativas.SenhaJaRecusada(conta.Login, s, agora))
                 .ToList();
 
-            foreach (var senha in senhasDaPlanilha)
+            if (senhas.Count == 0)
             {
-                (pagina, motivo, recusado) = await TentarLoginAsync(conta with { Senha = senha });
-                if (pagina != null)
-                {
-                    AtualizarSenha(chaveConta, senha);
-                    Tentativas.RegistrarSucesso(conta.Email);
-                    Log.Info($"{rotulo}: senha atualizada pela planilha de senhas; login realizado");
-                    return pagina;
-                }
-                if (!recusado)
-                {
-                    Log.Erro($"{rotulo}: login não realizado por falha técnica ao testar a senha da planilha ({motivo})");
-                    return null;
-                }
-                Tentativas.RegistrarSenhaRecusada(conta.Email, senha, DateTime.Now);
+                var ate = Tentativas.RecusadaAte(conta.Login, conta.Senha, agora);
+                Log.Aviso($"{rotulo}: a senha da planilha (linha {conta.Linha}) foi recusada pelo portal; " +
+                          $"nova tentativa às {ate:HH:mm} ou assim que a senha mudar na planilha");
+                return null;
             }
 
-            string resumo = senhasDaPlanilha.Count == 0
-                ? "a planilha de senhas não tem uma senha diferente para esta conta"
-                : $"a senha da planilha também foi recusada ({motivo})";
-            var pausadaAte = Tentativas.RegistrarRecusa(conta.Email, DateTime.Now);
-            Log.Erro($"{rotulo}: login não realizado; {resumo}" +
-                     (pausadaAte is DateTime ate ? $". Nova tentativa só às {ate:HH:mm}, para não bloquear a conta" : ""));
+            string motivo = null;
+            foreach (var senha in senhas)
+            {
+                bool principal = senha == conta.Senha;
+                var (pagina, motivoFalha, recusado) = await TentarLoginAsync(conta.Login, senha);
+                motivo = motivoFalha;
+                if (pagina != null)
+                {
+                    if (principal)
+                        Log.Info($"{rotulo}: login realizado");
+                    else
+                        Log.Aviso($"{rotulo}: login realizado com a senha de outra linha do mesmo login; " +
+                                  $"corrija a senha da linha {conta.Linha} da planilha");
+                    return pagina;
+                }
+
+                // Timeout, portal fora do ar, navegador que não abriu: não é senha errada; tenta no próximo ciclo
+                if (!recusado)
+                {
+                    Log.Erro($"{rotulo}: login não realizado por falha técnica ({motivo}); a senha não foi questionada");
+                    return null;
+                }
+                Tentativas.RegistrarSenhaRecusada(conta.Login, senha, DateTime.Now,
+                    principal ? ControleTentativasLogin.EsperaSenhaPrincipal : ControleTentativasLogin.EsperaSenhaAlternativa);
+            }
+
+            Log.Erro($"{rotulo}: login recusado pelo portal ({motivo}) com " +
+                     (senhas.Count == 1 ? "a senha" : $"as {senhas.Count} senhas") +
+                     $" da planilha; corrija a senha da linha {conta.Linha}");
             return null;
         }
 
@@ -280,7 +177,7 @@ namespace CotacoesAriba
         /// recusado = o portal respondeu e recusou o login (continua na tela de login ou mostrou erro).
         /// Exceções (timeout, navegador, rede) voltam com recusado = false.
         /// </summary>
-        private async Task<(IPage pagina, string motivoFalha, bool recusado)> TentarLoginAsync(Conta conta)
+        private async Task<(IPage pagina, string motivoFalha, bool recusado)> TentarLoginAsync(string login, string senha)
         {
             IPage page = null;
             try
@@ -315,10 +212,10 @@ namespace CotacoesAriba
                     await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
                     await Task.Delay(3000);
 
-                    if (!await PreencherPrimeiroAsync(page, SeletoresEmail, conta.Email))
+                    if (!await PreencherPrimeiroAsync(page, SeletoresEmail, login))
                         throw new Exception("Campo de email não encontrado");
 
-                    if (!await PreencherPrimeiroAsync(page, SeletoresSenha, conta.Senha))
+                    if (!await PreencherPrimeiroAsync(page, SeletoresSenha, senha))
                         throw new Exception("Campo de senha não encontrado");
 
                     if (!await ClicarPrimeiroAsync(page, SeletoresBotaoLogin))
@@ -332,14 +229,14 @@ namespace CotacoesAriba
                         var campoEmail = page.Locator("input[name='UserName']");
                         if (await campoEmail.CountAsync() > 0)
                         {
-                            await campoEmail.First.FillAsync(conta.Email);
+                            await campoEmail.First.FillAsync(login);
                             await Task.Delay(1000);
                         }
 
                         var campoSenha = page.Locator("input[name='Password']");
                         if (await campoSenha.CountAsync() > 0)
                         {
-                            await campoSenha.First.FillAsync(conta.Senha);
+                            await campoSenha.First.FillAsync(senha);
                             await Task.Delay(1000);
                             await page.Keyboard.PressAsync("Enter");
                         }
@@ -454,7 +351,8 @@ namespace CotacoesAriba
 
         // ------------------------------------------------------------------ navegação
 
-        public async Task<bool> NavegarParaAegeaAsync(IPage page)
+        /// <param name="avisarSeFalhar">false quando a falha é esperada (conta só da AEGEA, sem o menu de clientes).</param>
+        public async Task<bool> NavegarParaAegeaAsync(IPage page, bool avisarSeFalhar = true)
         {
             try
             {
@@ -487,7 +385,7 @@ namespace CotacoesAriba
                     }
                     catch (PlaywrightException)
                     {
-                        Log.Aviso("Navegação para AEGEA falhou: item 'AEGEA' não encontrado no menu 'Mais...'");
+                        if (avisarSeFalhar) Log.Aviso("Navegação para AEGEA falhou: item 'AEGEA' não encontrado no menu 'Mais...'");
                         return false;
                     }
                     await itemAegea.First.ClickAsync();
@@ -507,7 +405,7 @@ namespace CotacoesAriba
             }
             catch (Exception ex)
             {
-                Log.Aviso($"Navegação para AEGEA falhou: {ex.Message.Split('\n')[0].Trim()}");
+                if (avisarSeFalhar) Log.Aviso($"Navegação para AEGEA falhou: {ex.Message.Split('\n')[0].Trim()}");
                 return false;
             }
         }
@@ -544,12 +442,12 @@ namespace CotacoesAriba
             string dataVencimento,
             string horarioVencimento,
             List<ItemCotacao> itens,
-            string contaChave,
+            ContaAriba conta,
             string empresaAtual)
         {
             try
             {
-                string nomeEmpresa = NomeEmpresa(contaChave);
+                string nomeEmpresa = conta.Empresa;
                 string cliente = empresaAtual == "ESTÁCIO" ? "ESTÁCIO" : "AEGEA";
 
                 // Produtos na planilha: "Primeiro Item (X Itens)"
@@ -592,7 +490,7 @@ namespace CotacoesAriba
 
         // ------------------------------------------------------------------ documento da cotação
 
-        public async Task<bool> BaixarDocumentoImpressaoAsync(IPage page, string numeroCotacao, string contaChave, string empresa)
+        public async Task<bool> BaixarDocumentoImpressaoAsync(IPage page, string numeroCotacao, ContaAriba conta, string empresa)
         {
             try
             {
@@ -636,7 +534,7 @@ namespace CotacoesAriba
                     return false;
                 }
 
-                await AdicionarCabecalhoAoDocumentoAsync(caminhoCompleto, numeroCotacao, empresa, contaChave);
+                await AdicionarCabecalhoAoDocumentoAsync(caminhoCompleto, numeroCotacao, empresa, conta);
                 return true;
             }
             catch (Exception ex)
@@ -647,12 +545,12 @@ namespace CotacoesAriba
         }
 
         /// <summary>Insere no documento baixado (HTML do Word) um quadro com os dados da cotação.</summary>
-        private async Task AdicionarCabecalhoAoDocumentoAsync(string caminhoArquivo, string numeroCotacao, string empresaAtual, string contaChave)
+        private async Task AdicionarCabecalhoAoDocumentoAsync(string caminhoArquivo, string numeroCotacao, string empresaAtual, ContaAriba conta)
         {
             try
             {
                 string conteudo = await File.ReadAllTextAsync(caminhoArquivo, Encoding.UTF8);
-                string nomeEmpresa = NomeEmpresa(contaChave);
+                string nomeEmpresa = conta.Empresa;
 
                 // Já tem o cabeçalho personalizado
                 if (conteudo.Contains("INFORMAÇÕES DA COTAÇÃO") && conteudo.Contains("Documento processado automaticamente"))

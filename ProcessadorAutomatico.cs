@@ -55,7 +55,7 @@ namespace CotacoesAriba
             // 1. Empresas prioritárias, na ordem definida
             foreach (var empresa in _empresasPrioritarias)
             {
-                var contasDaEmpresa = ObterContasDaEmpresa(empresa);
+                var contasDaEmpresa = _gerenciador.ContasDaEmpresa(empresa);
 
                 foreach (var conta in contasDaEmpresa)
                 {
@@ -75,66 +75,25 @@ namespace CotacoesAriba
             return estatisticas;
         }
 
-        private static List<string> ObterContasDaEmpresa(string empresa) => empresa switch
-        {
-            "ALIANÇA" => new List<string> { "1", "2" },  // ALIANÇA ESTÁCIO e ALIANÇA AEGEA
-            "VENTURA" => new List<string> { "3" },       // VENTURA AEGEA/ESTÁCIO
-            "UNIÃO" => new List<string> { "4" },         // UNIÃO AEGEA/ESTÁCIO
-            _ => new List<string>()
-        };
-
         // ------------------------------------------------------------------ empresas prioritárias
 
-        private async Task ProcessarContaComPrioridadeAsync(string chaveConta, string empresa)
+        private async Task ProcessarContaComPrioridadeAsync(ContaAriba conta, string empresa)
         {
             IPage pagina = null;
             try
             {
-                pagina = await _gerenciador.RealizarLoginAsync(chaveConta);
+                pagina = await _gerenciador.RealizarLoginAsync(conta);
                 if (pagina == null) return;
 
-                switch (chaveConta)
+                foreach (var cliente in conta.Clientes)
                 {
-                    case "1": // ALIANÇA ESTÁCIO - apenas Estácio
-                        if (await NavegarParaEstacioAsync(pagina))
-                            await ProcessarClienteAsync(pagina, chaveConta, "ESTÁCIO", empresa);
-                        break;
-
-                    case "2": // ALIANÇA AEGEA - apenas AEGEA
-                        await Task.Delay(5000);
-                        await ProcessarClienteAsync(pagina, chaveConta, "AEGEA", empresa);
-                        break;
-
-                    case "3": // VENTURA - AEGEA e depois Estácio
-                        await Task.Delay(5000);
-                        await ProcessarClienteAsync(pagina, chaveConta, "AEGEA", empresa);
-
-                        if (await NavegarParaEstacioAsync(pagina))
-                        {
-                            await Task.Delay(10000);
-                            await ProcessarClienteAsync(pagina, chaveConta, "ESTÁCIO", empresa);
-                        }
-                        break;
-
-                    case "4": // UNIÃO - AEGEA e depois Estácio
-                        // Sem a AEGEA aberta, não processa: a página seria de outro cliente
-                        if (await _gerenciador.NavegarParaAegeaAsync(pagina))
-                        {
-                            await Task.Delay(15000);
-                            await ProcessarClienteAsync(pagina, chaveConta, "AEGEA", empresa);
-                        }
-
-                        if (await NavegarParaEstacioAsync(pagina))
-                        {
-                            await Task.Delay(5000);
-                            await ProcessarClienteAsync(pagina, chaveConta, "ESTÁCIO", empresa);
-                        }
-                        break;
+                    if (await AbrirClienteAsync(pagina, conta, cliente))
+                        await ProcessarClienteAsync(pagina, conta, cliente, empresa);
                 }
             }
             catch (Exception ex)
             {
-                Log.Erro($"Conta {chaveConta} ({empresa}): processamento interrompido", ex);
+                Log.Erro($"Conta {conta} ({empresa}): processamento interrompido", ex);
             }
             finally
             {
@@ -145,19 +104,45 @@ namespace CotacoesAriba
             }
         }
 
+        /// <summary>
+        /// Deixa aberta a lista de cotações do cliente (AEGEA ou ESTÁCIO), escolhendo-o pelo nome no menu do Ariba.
+        /// Conta só da AEGEA pode não ter o menu (o portal já abre nela): aí segue na página de entrada.
+        /// Conta com mais de um cliente sem a AEGEA aberta não é processada: a página seria de outro cliente.
+        /// </summary>
+        private async Task<bool> AbrirClienteAsync(IPage pagina, ContaAriba conta, string cliente)
+        {
+            if (cliente == PlanilhaSenhas.Estacio)
+            {
+                if (!await NavegarParaEstacioAsync(pagina)) return false;
+                await Task.Delay(5000);
+                return true;
+            }
+
+            bool soAegea = conta.Clientes.Count == 1;
+            if (await _gerenciador.NavegarParaAegeaAsync(pagina, avisarSeFalhar: !soAegea))
+            {
+                await Task.Delay(soAegea ? 5000 : 15000);
+                return true;
+            }
+            if (!soAegea) return false;
+
+            await Task.Delay(5000);
+            return true;
+        }
+
         /// <summary>Processa as cotações de um cliente (AEGEA ou ESTÁCIO) na conta aberta e resume o resultado no log.</summary>
-        private async Task ProcessarClienteAsync(IPage pagina, string chaveConta, string cliente, string empresa)
+        private async Task ProcessarClienteAsync(IPage pagina, ContaAriba conta, string cliente, string empresa)
         {
             _empresaAtual = cliente;
 
             int encontradasAntes = _cotacoesEncontradasPorEmpresa[empresa].Distinct().Count();
             int registradasAntes = _totalCotacoesProcessadas;
 
-            await ProcessarCotacoesDaContaPrioritariaAsync(pagina, chaveConta, cliente, empresa);
+            await ProcessarCotacoesDaContaPrioritariaAsync(pagina, conta, cliente, empresa);
 
             int abertas = _cotacoesEncontradasPorEmpresa[empresa].Distinct().Count() - encontradasAntes;
             int novas = _totalCotacoesProcessadas - registradasAntes;
-            Log.Info($"{empresa}/{cliente} (conta {chaveConta}): {abertas} cotações abertas | {novas} novas registradas");
+            Log.Info($"{empresa}/{cliente} (conta {conta}): {abertas} cotações abertas | {novas} novas registradas");
         }
 
         /// <summary>
@@ -202,7 +187,7 @@ namespace CotacoesAriba
             return string.Join(" | ", partes);
         }
 
-        private async Task<int> ProcessarCotacoesDaContaPrioritariaAsync(IPage pagina, string contaChave, string cliente, string empresa)
+        private async Task<int> ProcessarCotacoesDaContaPrioritariaAsync(IPage pagina, ContaAriba conta, string cliente, string empresa)
         {
             int cotacoesProcessadas = 0;
             var cotacoesEncontradas = new List<string>();
@@ -212,8 +197,8 @@ namespace CotacoesAriba
                 var frameSupplier = await _gerenciador.ObterFrameSupplierSeguroAsync(pagina);
                 if (frameSupplier == null)
                 {
-                    Log.Aviso($"{empresa}/{cliente} (conta {contaChave}): lista de cotações não carregou | " +
-                              await DescreverPaginaAsync(pagina, $"{cliente}-conta{contaChave}"));
+                    Log.Aviso($"{empresa}/{cliente} (conta {conta}): lista de cotações não carregou | " +
+                              await DescreverPaginaAsync(pagina, $"{cliente}-linha{conta.Linha}"));
                     return 0;
                 }
 
@@ -240,7 +225,7 @@ namespace CotacoesAriba
                         await Task.Delay(3000);
 
                         cotacoesProcessadas += await AnalisarCotacoesExpandidasAsync(
-                            frameSupplier, cotacoesProcessadasNestaExecucao, cotacoesEncontradas, contaChave, empresa);
+                            frameSupplier, cotacoesProcessadasNestaExecucao, cotacoesEncontradas, conta, empresa);
 
                         // Atualizar referências (a página pode ter sido recarregada)
                         frameSupplier = await _gerenciador.ObterFrameSupplierSeguroAsync(pagina) ?? frameSupplier;
@@ -259,7 +244,7 @@ namespace CotacoesAriba
             }
             catch (Exception ex)
             {
-                Log.Erro($"{empresa}/{cliente} (conta {contaChave}): erro ao percorrer as cotações", ex);
+                Log.Erro($"{empresa}/{cliente} (conta {conta}): erro ao percorrer as cotações", ex);
             }
 
             return cotacoesProcessadas;
@@ -267,7 +252,7 @@ namespace CotacoesAriba
 
         private async Task<int> AnalisarCotacoesExpandidasAsync(
             IFrame frame, List<string> cotacoesProcessadas, List<string> cotacoesEncontradas,
-            string contaChave, string empresa)
+            ContaAriba conta, string empresa)
         {
             int cotacoesProcessadasNestaExpansao = 0;
             string cliente = _empresaAtual;
@@ -301,11 +286,11 @@ namespace CotacoesAriba
                             continue;
                         }
 
-                        if (_tentadasNesteCiclo.Contains($"{contaChave}|{cliente}|{numeroCotacao}")) continue;
+                        if (_tentadasNesteCiclo.Contains($"{conta.Login}|{cliente}|{numeroCotacao}")) continue;
 
                         // Cotação nova: abrir
                         if (!await ClicarLinkCotacaoAsync(linha)) continue;
-                        _tentadasNesteCiclo.Add($"{contaChave}|{cliente}|{numeroCotacao}");
+                        _tentadasNesteCiclo.Add($"{conta.Login}|{cliente}|{numeroCotacao}");
 
                         await Task.Delay(5000);
 
@@ -325,7 +310,7 @@ namespace CotacoesAriba
                             }
                         }
 
-                        if (await ExtrairERegistrarCotacaoAsync(frame.Page, numeroCotacao, contaChave, cliente))
+                        if (await ExtrairERegistrarCotacaoAsync(frame.Page, numeroCotacao, conta, cliente))
                         {
                             cotacoesProcessadas.Add(numeroCotacao);
                             cotacoesProcessadasNestaExpansao++;
@@ -345,7 +330,7 @@ namespace CotacoesAriba
 
                         // A lista volta recolhida: percorrer de novo para pegar as demais cotações
                         await Task.Delay(4000);
-                        await ProcessarCotacoesDaContaPrioritariaAsync(pagina, contaChave, cliente, empresa);
+                        await ProcessarCotacoesDaContaPrioritariaAsync(pagina, conta, cliente, empresa);
                     }
                     catch
                     {
@@ -355,7 +340,7 @@ namespace CotacoesAriba
             }
             catch (Exception ex)
             {
-                Log.Erro($"{empresa}/{cliente} (conta {contaChave}): erro ao analisar as cotações", ex);
+                Log.Erro($"{empresa}/{cliente} (conta {conta}): erro ao analisar as cotações", ex);
             }
 
             return cotacoesProcessadasNestaExpansao;
@@ -521,7 +506,7 @@ namespace CotacoesAriba
         {
             foreach (var empresa in empresasNaoPrioritarias)
             {
-                var contasDaEmpresa = ObterContasDaEmpresa(empresa);
+                var contasDaEmpresa = _gerenciador.ContasDaEmpresa(empresa);
                 var cotacoesDaEmpresa = new List<string>();
 
                 foreach (var conta in contasDaEmpresa)
@@ -552,61 +537,25 @@ namespace CotacoesAriba
             }
         }
 
-        private async Task<List<string>> VerificarCotacoesCompletoAsync(string chaveConta, string empresa)
+        private async Task<List<string>> VerificarCotacoesCompletoAsync(ContaAriba conta, string empresa)
         {
             var cotacoesEncontradas = new List<string>();
             IPage pagina = null;
 
             try
             {
-                pagina = await _gerenciador.RealizarLoginAsync(chaveConta);
+                pagina = await _gerenciador.RealizarLoginAsync(conta);
                 if (pagina == null) return cotacoesEncontradas;
 
-                switch (chaveConta)
+                foreach (var cliente in conta.Clientes)
                 {
-                    case "1": // ALIANÇA ESTÁCIO - apenas Estácio
-                        await NavegarParaEstacioAsync(pagina);
-                        await Task.Delay(5000);
+                    if (await AbrirClienteAsync(pagina, conta, cliente))
                         cotacoesEncontradas.AddRange(await BuscarCotacoesNaPaginaAsync(pagina));
-                        break;
-
-                    case "2": // ALIANÇA AEGEA - apenas AEGEA
-                        if (await _gerenciador.NavegarParaAegeaAsync(pagina))
-                        {
-                            await Task.Delay(5000);
-                            cotacoesEncontradas.AddRange(await BuscarCotacoesNaPaginaAsync(pagina));
-                        }
-                        break;
-
-                    case "3": // VENTURA - AEGEA e depois Estácio
-                        await Task.Delay(5000);
-                        cotacoesEncontradas.AddRange(await BuscarCotacoesNaPaginaAsync(pagina));
-
-                        if (await NavegarParaEstacioAsync(pagina))
-                        {
-                            await Task.Delay(5000);
-                            cotacoesEncontradas.AddRange(await BuscarCotacoesNaPaginaAsync(pagina));
-                        }
-                        break;
-
-                    case "4": // UNIÃO - AEGEA e depois Estácio
-                        if (await _gerenciador.NavegarParaAegeaAsync(pagina))
-                        {
-                            await Task.Delay(5000);
-                            cotacoesEncontradas.AddRange(await BuscarCotacoesNaPaginaAsync(pagina));
-                        }
-
-                        if (await NavegarParaEstacioAsync(pagina))
-                        {
-                            await Task.Delay(5000);
-                            cotacoesEncontradas.AddRange(await BuscarCotacoesNaPaginaAsync(pagina));
-                        }
-                        break;
                 }
             }
             catch (Exception ex)
             {
-                Log.Erro($"Conta {chaveConta} ({empresa}): erro na conferência das cotações", ex);
+                Log.Erro($"Conta {conta} ({empresa}): erro na conferência das cotações", ex);
             }
             finally
             {
@@ -935,7 +884,7 @@ namespace CotacoesAriba
         // ------------------------------------------------------------------ extração
 
         /// <summary>Com a cotação aberta: lê vencimento e itens, baixa o documento e registra na planilha de controle.</summary>
-        private async Task<bool> ExtrairERegistrarCotacaoAsync(IPage page, string numeroCotacao, string contaChave, string empresaAtual)
+        private async Task<bool> ExtrairERegistrarCotacaoAsync(IPage page, string numeroCotacao, ContaAriba conta, string empresaAtual)
         {
             try
             {
@@ -946,10 +895,10 @@ namespace CotacoesAriba
                 var itens = await ExtrairItensSimplesAsync(page);
 
                 // O registro acontece mesmo se o documento não puder ser baixado (o motivo vai para o log)
-                await _gerenciador.BaixarDocumentoImpressaoAsync(page, numeroCotacao, contaChave, empresaAtual);
+                await _gerenciador.BaixarDocumentoImpressaoAsync(page, numeroCotacao, conta, empresaAtual);
 
                 return _gerenciador.RegistrarCotacaoNoBancoDados(
-                    numeroCotacao, dataVencimento, horarioVencimento, itens, contaChave, _empresaAtual);
+                    numeroCotacao, dataVencimento, horarioVencimento, itens, conta, _empresaAtual);
             }
             catch (Exception ex)
             {

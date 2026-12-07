@@ -9,60 +9,31 @@ public class ControleTentativasLoginTests
     private static readonly DateTime T0 = new(2026, 11, 17, 10, 0, 0);
 
     [Fact]
-    public void Pausa_so_depois_do_numero_de_recusas_seguidas()
+    public void Senha_recusada_volta_a_ser_tentada_depois_do_prazo_e_senha_nova_na_hora()
     {
-        var controle = new ControleTentativasLogin(2, TimeSpan.FromMinutes(60), TimeSpan.FromHours(12));
+        var controle = new ControleTentativasLogin();
 
-        Assert.Null(controle.RegistrarRecusa("a@x", T0));
-        Assert.Null(controle.PausadaAte("a@x", T0));
+        controle.RegistrarSenhaRecusada("A@x", "s1", T0, TimeSpan.FromHours(1));
 
-        Assert.Equal(T0.AddMinutes(60), controle.RegistrarRecusa("a@x", T0));
-        Assert.Equal(T0.AddMinutes(60), controle.PausadaAte("a@x", T0.AddMinutes(30)));
-        Assert.Null(controle.PausadaAte("a@x", T0.AddMinutes(61)));
-        Assert.Null(controle.PausadaAte("outra@x", T0));
+        Assert.True(controle.SenhaJaRecusada("a@x", "s1", T0.AddMinutes(59)));
+        Assert.Equal(T0.AddHours(1), controle.RecusadaAte("a@x", "s1", T0));
+        Assert.False(controle.SenhaJaRecusada("a@x", "s2", T0));       // senha trocada na planilha
+        Assert.False(controle.SenhaJaRecusada("outra@x", "s1", T0));
+        Assert.False(controle.SenhaJaRecusada("a@x", "s1", T0.AddMinutes(61)));
     }
 
     [Fact]
-    public void Login_com_sucesso_zera_as_recusas()
-    {
-        var controle = new ControleTentativasLogin(2, TimeSpan.FromMinutes(60), TimeSpan.FromHours(12));
-
-        controle.RegistrarRecusa("a@x", T0);
-        controle.RegistrarSucesso("a@x");
-
-        Assert.Null(controle.RegistrarRecusa("a@x", T0));
-    }
-
-    [Fact]
-    public void Senha_recusada_volta_a_ser_tentada_depois_do_prazo()
-    {
-        var controle = new ControleTentativasLogin(2, TimeSpan.FromMinutes(60), TimeSpan.FromHours(12));
-
-        controle.RegistrarSenhaRecusada("A@x", "s1", T0);
-
-        Assert.True(controle.SenhaJaRecusada("a@x", "s1", T0.AddHours(11)));
-        Assert.False(controle.SenhaJaRecusada("a@x", "s2", T0));
-        Assert.False(controle.SenhaJaRecusada("a@x", "s1", T0.AddHours(13)));
-    }
-
-    [Fact]
-    public void Pausa_e_senha_recusada_sobrevivem_a_um_reinicio_sem_gravar_a_senha()
+    public void Senha_recusada_sobrevive_a_um_reinicio_sem_gravar_a_senha()
     {
         string arquivo = Path.Combine(Path.GetTempPath(), "tentativas-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
             var agora = DateTime.Now;
-            var antes = new ControleTentativasLogin(2, TimeSpan.FromMinutes(60), TimeSpan.FromHours(12), arquivo);
-            antes.RegistrarRecusa("a@x", agora);
-            var pausa = antes.RegistrarRecusa("a@x", agora);
-            antes.RegistrarSenhaRecusada("b@x", "senha-secreta", agora);
-            antes.RegistrarRecusa("c@x", agora);
+            new ControleTentativasLogin(arquivo).RegistrarSenhaRecusada("b@x", "senha-secreta", agora, TimeSpan.FromHours(12));
 
-            var depois = new ControleTentativasLogin(2, TimeSpan.FromMinutes(60), TimeSpan.FromHours(12), arquivo);
+            var depois = new ControleTentativasLogin(arquivo);
 
-            Assert.Equal(pausa, depois.PausadaAte("a@x", agora.AddMinutes(1)));
             Assert.True(depois.SenhaJaRecusada("b@x", "senha-secreta", agora.AddHours(1)));
-            Assert.NotNull(depois.RegistrarRecusa("c@x", agora)); // a 1ª recusa de antes também contou
             Assert.DoesNotContain("senha-secreta", File.ReadAllText(arquivo));
         }
         finally
@@ -168,6 +139,41 @@ public class PlanilhaSenhasTests : IDisposable
     public void Dispose()
     {
         try { File.Delete(_caminho); } catch { }
+    }
+
+    [Fact]
+    public void Contas_saem_das_linhas_do_ariba_agrupadas_por_login()
+    {
+        using (var pacote = new ExcelPackage(new FileInfo(_caminho)))
+        {
+            var aba = pacote.Workbook.Worksheets["Senhas"];
+            object[][] linhas =
+            {
+                new object[] { "SAP ARIBA", "ESTACIO ALIANÇA", "Aliança", "alianca@x.com", "s-al", "", "", "" },
+                new object[] { "SAP ARIBA", "AEGEA VENTURA", "VENTURA", "ventura@x.com", "s-ve", "", "", "" },
+                new object[] { "SAP ARIBA", "EDP ARIBA", "VENTURA", "edp@x.com", "s-edp", "", "", "" },          // outro cliente
+                new object[] { "SAP ARIBA", "AEGEA NOVA", "OUTRA LTDA", "nova@x.com", "s-nova", "", "", "" },     // empresa desconhecida
+                new object[] { "SAP ARIBA", "AEGEA ALIANÇA", "ALIANCA", "alianca2@x.com", "", "", "", "" },       // sem senha
+            };
+            for (int l = 0; l < linhas.Length; l++)
+                for (int c = 0; c < linhas[l].Length; c++) aba.Cells[l + 6, c + 1].Value = linhas[l][c];
+            pacote.Save();
+        }
+
+        var (contas, avisos) = PlanilhaSenhas.CarregarContas(_caminho);
+
+        Assert.Equal(new[] { "UNIÃO (AEGEA+ESTÁCIO)", "ALIANÇA (ESTÁCIO)", "VENTURA (AEGEA)" }, contas.Select(c => c.Rotulo));
+        var uniao = contas[0];
+        Assert.Equal("conta@x.com", uniao.Login);
+        Assert.Equal("da-aegea", uniao.Senha);      // a da primeira linha do login (a 2 é de outro cliente)
+        Assert.Equal(3, uniao.Linha);
+        Assert.Equal("UNIÃO", uniao.Empresa);
+        Assert.Equal("ALIANÇA", contas[1].Empresa);
+        Assert.DoesNotContain(contas, c => c.Login == "edp@x.com" || c.Login == "nova@x.com" || c.Login == "alianca2@x.com");
+        Assert.Contains(avisos, a => a.StartsWith("Linha 5 ") && a.Contains("outra senha"));
+        Assert.Contains(avisos, a => a.StartsWith("Linha 9 ") && a.Contains("OUTRA LTDA"));
+        Assert.Contains(avisos, a => a.StartsWith("Linha 10 ") && a.Contains("sem LOGIN ou SENHA"));
+        Assert.DoesNotContain(avisos, a => a.Contains("s-") || a.Contains("outra-ariba") || a.Contains("@")); // sem senha nem login no log
     }
 
     [Fact]

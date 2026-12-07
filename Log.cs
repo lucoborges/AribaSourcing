@@ -6,7 +6,7 @@ namespace CotacoesAriba
     /// Log único do sistema: uma linha por evento central do fluxo, no console e no arquivo.
     /// É a única saída que o programa gera além da planilha de controle e dos documentos baixados.
     /// O arquivo é rotacionado por tamanho (Log:TamanhoMaximoMb / Log:ArquivosMantidos).
-    /// Nunca registre senhas nem o conteúdo do contas.json aqui.
+    /// Nunca registre senhas aqui.
     /// </summary>
     public static class Log
     {

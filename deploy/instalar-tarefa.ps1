@@ -43,5 +43,5 @@ $limite = (Get-ScheduledTask -TaskName $Tarefa).Settings.ExecutionTimeLimit
 if ($limite -ne 'PT0S') { Write-Warning "Limite de execução ficou '$limite' (esperado PT0S, sem limite)" }
 Write-Host "Tarefa '$Tarefa' criada (limite de execução: $limite). Pasta de produção: $app"
 Write-Host "Antes do primeiro deploy, coloque em $app :"
-Write-Host "  - contas.json (credenciais do Ariba)"
-Write-Host "  - appsettings.local.json com a chave da API, se for usar autenticação"
+Write-Host "  - appsettings.local.json (modelo: appsettings.local.example.json) com os caminhos internos,"
+Write-Host "    inclusive Caminhos:PlanilhaSenhas, de onde vêm as contas do Ariba, e a chave da API"

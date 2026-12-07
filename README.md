@@ -1,13 +1,13 @@
 # AribaSourcing
 
-Automação em .NET 8 + Playwright que acompanha cotações no SAP Ariba Sourcing: faz login nas contas configuradas, localiza cotações novas, baixa os anexos, extrai os itens e registra tudo em uma planilha de controle.
+Automação em .NET 8 + Playwright que acompanha cotações no SAP Ariba Sourcing: faz login nas contas da planilha de senhas, localiza cotações novas, baixa os anexos, extrai os itens e registra tudo em uma planilha de controle.
 
 ## Como funciona
 
 - Ao iniciar, abre uma API local e fica aguardando o comando do gateway com a prioridade das empresas (`ApiControle.cs`, `Program.cs`).
 - Com a prioridade definida, roda em ciclos (5 minutos entre um e outro). Para cada conta das empresas prioritárias, abre o Ariba no Chrome, entra e processa as cotações novas (`GerenciadorLogin.cs`, `ProcessadorAutomatico.cs`). Nas empresas não prioritárias apenas confere as cotações e avisa no log quando alguma existe só nelas.
 - Grava os resultados na planilha Excel de controle (`ExcelDatabaseManager.cs`) e salva o documento de cada cotação.
-- Se o login falhar, busca a senha atual da conta na planilha de senhas e atualiza o `contas.json` (`PlanilhaSenhas.cs`).
+- As contas e senhas vêm da planilha de senhas da equipe, lida de novo a cada ciclo (`PlanilhaSenhas.cs`). Incluir uma conta ou trocar uma senha é só mexer na planilha: veja [Contas e senhas](#contas-e-senhas).
 - A única saída além disso é o log (`Log.cs`): `aribasourcing.txt` na pasta de `Log:Pasta`, uma linha por evento do fluxo, com rotação por tamanho (`aribasourcing.1.txt` até `.5.txt`; pasta e limites em `Log` no `appsettings.json`). Senhas nunca são gravadas no log.
 - O Ariba não funciona em modo headless, então o navegador abre com janela; ela pode ficar fora da tela para rodar em segundo plano (`JanelaHelper.cs`).
 
@@ -38,9 +38,29 @@ A entrada geral do gateway também serve (`POST http://<gateway>:5000/api/gatewa
 
 `prioridade` aceita os nomes (`ALIANÇA`, `VENTURA`, `UNIÃO`, com ou sem acento) ou os números `1`, `2`, `3`, em lista ou em texto (`"3 1"`). As empresas fora da lista ficam como não prioritárias; sem `prioridade`, as três são processadas na ordem padrão.
 
-## Senhas
+## Contas e senhas
 
-As senhas do portal mudam com frequência. Quando um login falha, o programa procura o login da conta na planilha de senhas (`Caminhos:PlanilhaSenhas`; aba `Senhas`, colunas `LOGIN` e `SENHA`; só linhas com `PORTAL` do Ariba, primeiro as da AEGEA/ESTÁCIO). Se a senha de lá for diferente e o login funcionar com ela, o `contas.json` em uso é atualizado. Para não bloquear a conta, depois de 2 recusas seguidas ela fica 1 hora em pausa, e uma senha da planilha recusada pelo portal só é tentada de novo depois de 12 horas (`Login` no `appsettings.json`). Isso fica em `tentativas-login.json` e vale também depois de um reinício; das senhas só é gravado um hash.
+As contas saem da planilha de senhas (`Caminhos:PlanilhaSenhas`), lida de novo no início de cada ciclo. Nada de credencial no código ou em arquivo local. Entram as linhas de qualquer aba que tenha as colunas `LOGIN` e `SENHA` e que tenham:
+
+- `PORTAL` com "ARIBA";
+- `CLIENTE` com "AEGEA" ou "ESTÁCIO" (com ou sem acento): é para esses clientes que o programa sabe navegar; os outros clientes do Ariba (EDP, Renova...) ficam de fora;
+- `EMPRESA` igual a ALIANÇA, VENTURA ou UNIÃO (com ou sem acento).
+
+Cada `LOGIN` é uma conta. Se ele aparece em mais de uma linha (uma por cliente), a conta processa todos esses clientes, AEGEA primeiro, e usa a senha da primeira linha. Então:
+
+- **Trocar a senha**: mude na planilha. O ciclo seguinte já usa a senha nova.
+- **Incluir uma conta**: uma linha nova com PORTAL `SAP ARIBA`, CLIENTE (por exemplo `ESTACIO VENTURA`), EMPRESA, LOGIN e SENHA.
+- **Um cliente a mais numa conta**: outra linha com o mesmo LOGIN e o outro CLIENTE.
+
+Para conferir o que o programa leu, sem fazer login e sem mostrar senhas:
+
+```
+AribaSourcing.exe --listar-contas
+```
+
+O comando mostra cada conta (empresa, clientes, linha da planilha e login), se a senha foi recusada pelo portal e os avisos da leitura (linha sem senha, EMPRESA desconhecida, mesmo login com senhas diferentes). Os mesmos avisos vão para o log a cada ciclo.
+
+Para não bloquear a conta por excesso de tentativas: se o portal recusar a senha, o programa tenta as outras senhas do mesmo login nas linhas do Ariba. A senha da linha da conta, recusada, só é tentada de novo depois de 1 hora; a de outra linha, depois de 12 horas (`Login` no `appsettings.json`). Senha nova na planilha é tentada já no ciclo seguinte. Isso fica em `tentativas-login.json` e vale também depois de um reinício; das senhas só é gravado um hash.
 
 ## Requisitos
 
@@ -59,7 +79,7 @@ Endereços, portas, caminhos e tempos ficam no `appsettings.json` (seções `Api
 
 As credenciais **não ficam no código nem no `appsettings.json`**:
 
-- Contas do Ariba: crie o `contas.json` a partir de `contas.example.json`. O programa o procura no caminho da variável `ARIBA_CONTAS_ARQUIVO`, depois na pasta do executável e na pasta atual.
+- Contas do Ariba: vêm da planilha de senhas (ver [Contas e senhas](#contas-e-senhas)).
 - Chave da API, endereço do portal e caminhos internos (planilhas, documentos, log): ficam no
   `appsettings.local.json`, ao lado do executável. Modelo em `appsettings.local.example.json`.
 
@@ -83,7 +103,7 @@ Estrutura em `C:\Services\AribaSourcing` (mesmo padrão dos outros programas do 
 
 | Pasta | Conteúdo |
 | --- | --- |
-| `app\` | Build de Release em uso, mais `contas.json`, `appsettings.local.json`, `estado.json` e `tentativas-login.json` (preservados no deploy) |
+| `app\` | Build de Release em uso, mais `appsettings.local.json`, `estado.json` e `tentativas-login.json` (preservados no deploy) |
 | `backups\` | As 5 últimas versões, uma por deploy |
 | `fonte\` | Cópia do repositório usada pelo deploy para compilar |
 
@@ -116,6 +136,6 @@ Um deploy interrompe o ciclo em andamento; o programa retoma no início seguinte
 
 ## Segurança
 
-- Nunca faça commit de `contas.json`, `appsettings.local.json` nem de senhas no código. Se uma credencial vazar, troque a senha no Ariba imediatamente.
+- Nunca faça commit de `appsettings.local.json` nem de senhas no código. Se uma credencial vazar, troque a senha no Ariba imediatamente.
 - O runner de deploy é o servidor de produção: o workflow não roda em pull requests e o repositório deve ser privado (ou exigir aprovação para colaboradores externos).
 - A API escuta só em `localhost`; quem chega de fora passa pelo gateway.

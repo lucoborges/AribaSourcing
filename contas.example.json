@@ -1,8 +1,0 @@
-{
-  "contas": {
-    "1": { "nome": "ALIANÇA", "email": "usuario1@exemplo.com.br", "senha": "SENHA_AQUI" },
-    "2": { "nome": "ALIANÇA", "email": "usuario2@exemplo.com.br", "senha": "SENHA_AQUI" },
-    "3": { "nome": "VENTURA", "email": "usuario3@exemplo.com.br", "senha": "SENHA_AQUI" },
-    "4": { "nome": "UNIÃO", "email": "usuario4@exemplo.com.br", "senha": "SENHA_AQUI" }
-  }
-}
