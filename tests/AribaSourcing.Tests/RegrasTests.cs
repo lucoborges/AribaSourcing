@@ -138,3 +138,43 @@ public class PlanilhaControleTests : IDisposable
         Assert.Equal("6000111111", pacote.Workbook.Worksheets["RESUMO"].Cells[2, 1].Text);
     }
 }
+
+public class PlanilhaSenhasTests : IDisposable
+{
+    private readonly string _caminho = Path.Combine(Path.GetTempPath(), "ariba-senhas-" + Guid.NewGuid().ToString("N") + ".xlsx");
+
+    public PlanilhaSenhasTests()
+    {
+        ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
+        using var pacote = new ExcelPackage();
+        var aba = pacote.Workbook.Worksheets.Add("Senhas");
+        string[] cabecalho = { "PORTAL", "CLIENTE", "EMPRESA", "LOGIN", "SENHA", "LINK", "E-MAIL DESTINO", "OBSERVAÇÃO" };
+        for (int i = 0; i < cabecalho.Length; i++) aba.Cells[1, i + 1].Value = cabecalho[i];
+        object[][] linhas =
+        {
+            new object[] { "SAP ARIBA", "ALLOS ARIBA", "UNIÃO", "conta@x.com", "outra-ariba", "https://supplier.ariba.com", "", "" },
+            new object[] { "SAP ARIBA", "AEGEA - UNIAO", "UNIÃO", "conta@x.com", "da-aegea", "", "", "" },
+            new object[] { "SENAC", "SENAC", "UNIÃO", "conta@x.com", "do-senac", "https://senac.br", "", "antes era no Ariba" },
+            new object[] { "SAP ARIBA", "ESTACIO UNIAO", "UNIÃO", "conta@x.com", "atual", "", "", "" },
+        };
+        for (int l = 0; l < linhas.Length; l++)
+            for (int c = 0; c < linhas[l].Length; c++) aba.Cells[l + 2, c + 1].Value = linhas[l][c];
+        var historico = pacote.Workbook.Worksheets.Add("Alterações 04-12");
+        historico.Cells[1, 1].Value = "LOGIN";
+        historico.Cells[2, 1].Value = "conta@x.com";
+        pacote.SaveAs(new FileInfo(_caminho));
+    }
+
+    public void Dispose()
+    {
+        try { File.Delete(_caminho); } catch { }
+    }
+
+    [Fact]
+    public void Usa_so_linhas_do_ariba_com_aegea_estacio_primeiro()
+    {
+        var senhas = PlanilhaSenhas.BuscarSenhas(_caminho, " Conta@X.com ", "atual");
+
+        Assert.Equal(new[] { "da-aegea", "outra-ariba" }, senhas);
+    }
+}

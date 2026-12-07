@@ -5,7 +5,8 @@ namespace CotacoesAriba
     /// <summary>
     /// Planilha de senhas dos portais, mantida pela equipe. As senhas do Ariba mudam com frequência;
     /// quando um login falha, o sistema procura aqui a senha atual da conta.
-    /// Colunas: CLIENTE | EMPRESA | LOGIN | SENHA | SITE LINK | OBSERVAÇÃO.
+    /// Aba "Senhas": PORTAL | CLIENTE | EMPRESA | LOGIN | SENHA | LINK | E-MAIL DESTINO | OBSERVAÇÃO.
+    /// Abas sem as colunas LOGIN e SENHA ("Como usar", histórico de alterações) são ignoradas.
     /// </summary>
     public static class PlanilhaSenhas
     {
@@ -17,17 +18,21 @@ namespace CotacoesAriba
         /// </summary>
         public static List<string> BuscarSenhas(string login, string senhaAtual)
         {
+            string caminho = new[] { ".xlsx", ".xlsm", "" }.Select(ext => CaminhoBase + ext).FirstOrDefault(File.Exists);
+            if (caminho == null)
+            {
+                Log.Erro($"Planilha de senhas não encontrada: {CaminhoBase}");
+                return new List<string>();
+            }
+            return BuscarSenhas(caminho, login, senhaAtual);
+        }
+
+        public static List<string> BuscarSenhas(string caminho, string login, string senhaAtual)
+        {
             var encontradas = new List<(int peso, string senha)>();
 
             try
             {
-                string caminho = new[] { ".xlsx", ".xlsm", "" }.Select(ext => CaminhoBase + ext).FirstOrDefault(File.Exists);
-                if (caminho == null)
-                {
-                    Log.Erro($"Planilha de senhas não encontrada: {CaminhoBase}");
-                    return new List<string>();
-                }
-
                 // Leitura compartilhada: a planilha pode estar aberta no Excel de alguém
                 using var stream = new FileStream(caminho, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 using var pacote = new ExcelPackage(stream);
@@ -45,7 +50,8 @@ namespace CotacoesAriba
                         if (!Celula(aba, linha, colLogin).Equals(login.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
 
                         string senha = Celula(aba, linha, colSenha);
-                        int peso = PesoLinhaAriba(aba, linha, colSenha);
+                        int colPortal = colunas.TryGetValue("PORTAL", out int c) ? c : 0;
+                        int peso = PesoLinhaAriba(aba, linha, colSenha, colPortal);
                         if (senha.Length > 0 && peso > 0) encontradas.Add((peso, senha));
                     }
                 }
@@ -77,9 +83,13 @@ namespace CotacoesAriba
         /// <summary>
         /// 2 = linha da AEGEA/ESTÁCIO (os clientes atendidos aqui); 1 = outra linha que cita o Ariba;
         /// 0 = outro portal (o mesmo login é usado em vários portais, cada um com a sua senha).
+        /// Com a coluna PORTAL preenchida, ela decide se a linha é do Ariba.
         /// </summary>
-        private static int PesoLinhaAriba(ExcelWorksheet aba, int linha, int colSenha)
+        private static int PesoLinhaAriba(ExcelWorksheet aba, int linha, int colSenha, int colPortal)
         {
+            string portal = colPortal > 0 ? Celula(aba, linha, colPortal).ToUpperInvariant() : "";
+            if (portal.Length > 0 && !portal.Contains("ARIBA")) return 0;
+
             var textos = Enumerable.Range(1, aba.Dimension.End.Column)
                 .Where(col => col != colSenha)
                 .Select(col => Celula(aba, linha, col).ToUpperInvariant())
